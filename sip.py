@@ -5,31 +5,6 @@ import re
 class SipPacket:
     """Bare-bones implementation of an SIP packet following the specifications of RFC 3261. Only implements strictly necessary headers and features."""
 
-    # "A valid SIP request formulated by a UAC MUST, 
-    # at a minimum, contain the following header fields: 
-    # To, From, CSeq, Call-ID, Max-Forwards, and Via"
-    # also content-type and length bc sdp :)
-
-    # Example:
-    # INVITE sip:bob@192.0.2.2 SIP/2.0
-    # Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK776asdz2
-    # Max-Forwards: 70
-    # To: Bob <sip:bob@192.0.2.2>
-    # From: Alice <sip:alice@192.0.2.1>;tag=1928301774
-    # Call-ID: a84b4c76e66710@192.0.2.1
-    # CSeq: 314159 INVITE
-    # Content-Type: application/sdp
-    # Content-Length: 142
-    #
-    # [sdp message data]
-
-    # Request-Line   =  Method SP Request-URI SP SIP-Version CRLF
-    # Request-URI    =  SIP-URI / SIPS-URI / absoluteURI
-    # absoluteURI    =  scheme ":" ( hier-part / opaque-part )
-    # hier-part      =  ( net-path / abs-path ) [ "?" query ]
-    # net-path       =  "//" authority [ abs-path ]
-    # abs-path       =  "/" path-segments
-
     SDP_CONTENT_TYPE = 'application/sdp'
 
     INVITE = 'INVITE'
@@ -69,6 +44,7 @@ class SipPacket:
         self.content_length = None
 
     def init(self, method, call_id, cseq, src_ip, src_port, dest_ip, dest_port, response=None, src_username='-', dest_username='-', src_tag=None, dest_tag=None, sdp_pkt:SdpPacket=None, **kwargs):
+        """ used to initialize the values of the different fields. """
         if method not in SipPacket._VALID_METHODS:
             print("INVALID SIP PACKET: Invalid or unsupported method. Valid methods are " + ', '.join(SipPacket._VALID_METHODS))
             return
@@ -100,6 +76,7 @@ class SipPacket:
         self.content_length = len(self.content) if sdp_pkt else 0
 
     def getAsText(self):
+        """ Returns the formatted packet as a string"""
         sip_uri_dest = f'sip:{self.dest_username}@{self.dest_ip}:{self.dest_port}'
         sip_uri_src = f'sip:{self.src_username}@{self.src_ip}:{self.src_port}'
 
@@ -135,6 +112,7 @@ class SipPacket:
         return self.getAsText().encode('utf-8')
 
     def decode(self, byteStream):
+        """ reads the packet information from a byte stream """
         lines = byteStream.decode('utf-8').splitlines()
         data_line_start = None
         for i, line in enumerate(lines):
@@ -216,6 +194,7 @@ class SdpPacket:
         pass
 
     def init(self, username:str, ip4addr:str, rtpport:int=7000, session_name:str=None):
+        """ used to initialize the values of the different fields. """
         if (username is None or ip4addr is None):
             print('INVALID SDP PACKET: username or ip4addr is missing! Format: SdpPacket(<username>, <ip4addr>')
             return
@@ -268,6 +247,7 @@ class SdpPacket:
         return self.getAsText().encode('utf-8')
 
     def decode(self, byteStream):
+        """ reads the packet information from a byte stream """
         lines = byteStream.decode('utf-8').splitlines()
         
         self.media_streams = []
