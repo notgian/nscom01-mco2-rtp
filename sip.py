@@ -300,7 +300,7 @@ class SessionHandler:
         self.local_ip = src_ip
         self.local_port = src_port
         self.local_username = username
-        self.local_tag = None
+        self.local_tag = uuid.uuid4().hex[:12]
 
         self.remote_ip = None
         self.remote_port = None
@@ -311,19 +311,8 @@ class SessionHandler:
         
         # CLOSED, IDLE, CONNECTED
         self.state = self._CLOSED
-        # indicates the last sent message. Set to none once responded to or when no longer awaiting the message.
-        self.last_msg = None
 
-        # sip things
-        self.curr_cseq = 1
-        self.call_id = None
-
-        # sip-rtp things: only set after connection
-        self.local_rtp_ip = None
-        self.local_rtp_port = None
-        self.remote_rtp_ip = None
-        self.remote_rtp_port = None
-        self.rtp_codecs = None
+        self.reset()
        
         # for a callback function on connect/disconnect
         self.on_connect = None
@@ -340,7 +329,7 @@ class SessionHandler:
             handler.setLevel(logging.DEBUG)
 
             handler.setFormatter(logging.Formatter(
-                f'[%(asctime)s] [%(levelname)s] [{self.local_username}@{self.local_ip}:{self.local_port} IN %(threadName)s] %(message)s',
+                f'[%(asctime)s] [%(levelname)s] [<{self.local_username}@{self.local_ip}:{self.local_port}> IN %(threadName)s] %(message)s',
                 datefmt='%H:%M:%S'
             ))
             sip_logger.addHandler(handler)
@@ -365,7 +354,6 @@ class SessionHandler:
 
         # then construct an SIP packet
         call_id = f"{str(uuid.uuid4())}@{self.local_ip}"
-        src_tag = uuid.uuid4().hex[:12]
        
         sip_pkt = SipPacket()
         sip_pkt.init(
@@ -378,11 +366,11 @@ class SessionHandler:
             dest_port=dest_port,
             src_username=self.local_username,
             dest_username=dest_username,
-            src_tag=src_tag,
+            src_tag=self.local_tag,
             sdp_pkt=sdp_pkt
         )
 
-        self.log(f'Attempting to connect to {dest_username}@{dest_ip}:{dest_port}')
+        self.log(f'Attempting to connect to <{dest_username}@{dest_ip}:{dest_port}>')
         self.sock.sendto(sip_pkt.encode(), (dest_ip, dest_port))
         
         self.last_msg = sip_pkt
@@ -392,9 +380,41 @@ class SessionHandler:
         self.local_rtp_port = rtp_port
         # not saving the media codecs yet, since it will depend on what we get back
 
-    def disconnect(self):
+    def send_disconnect(self):
         """ Sends a BYE message and gets ready to close the SIP socket"""
-        pass
+        if self.sock is None:
+            self.log("No SIP socket. Please open one first.")
+            return
+        if self.state != self._CONNECTED:
+            self.log("No active connection. Cannot disconnect.")
+            return
+
+        sip_bye = SipPacket()
+        sip_bye.init(
+            method          = SipPacket.BYE,
+            call_id         = self.call_id,
+            cseq            = self.curr_cseq,
+            src_ip          = self.local_ip,
+            src_port        = self.local_port,
+            dest_ip         = self.remote_ip,
+            dest_port       = self.remote_port,
+            src_username    = self.local_username,
+            dest_username   = self.remote_username,
+            src_tag         = self.local_tag,
+            dest_tag        = self.remote_tag,
+        )
+        
+        self.last_msg = sip_bye
+        self.sock.sendto(sip_bye.encode(), (self.remote_ip, self.remote_port))
+        self.log(f"Disconnecting from <{self.remote_username}@{self.remote_ip}:{self.remote_port})>")
+
+        # wait for a bit then teardown the connection
+        def wait_and_teardown():
+            time.sleep(self.sock_timeout)
+            self.state = self._IDLE
+            self.reset()
+
+        Thread(target=wait_and_teardown, daemon=True).start()
 
     def open(self):
         """ Opens an SIP socket if not open yet, and starts listening """
@@ -407,7 +427,7 @@ class SessionHandler:
 
         def listen():
             self.log(f'Started listening on {self.local_ip}:{self.local_port}')
-            while self.state != self._CLOSED:
+            while self.state != self._CLOSED and self.sock:
                 try:
                     data, ret_addr = self.sock.recvfrom(self.recv_buffer)
                     self._handle_message(data, ret_addr)
@@ -422,7 +442,32 @@ class SessionHandler:
 
     def close(self):
         """ Closes the SIP socket. Note that this is NOT a graceful disconnect and does not care whether there is an ongoing connection. """
-        pass
+        self.log("FORCEFULLY CLOSING SOCKET FOR THIS SESSION HANDLER")
+        self.sock.close()
+        self.reset()
+
+    def reset(self):
+        """ Resets the attributes after a disconnect. Does not set the state. """
+        self.remote_ip = None
+        self.remote_port = None
+        self.remote_username = None
+        self.remote_tag = None
+
+        self.sock = None
+        
+        # indicates the last sent message. Set to none once responded to or when no longer awaiting the message.
+        self.last_msg = None
+
+        # sip things
+        self.curr_cseq = 1
+        self.call_id = None
+
+        # sip-rtp things: only set after connection
+        self.local_rtp_ip = None
+        self.local_rtp_port = None
+        self.remote_rtp_ip = None
+        self.remote_rtp_port = None
+        self.rtp_codecs = None
 
     def log(self, message):
         """ A convenience function for printing/logging for this class """
@@ -476,14 +521,15 @@ class SessionHandler:
             # check seq, and what it is responding to
             # if not connected, we don't care abt the seq, the receiver, 
             # will adjust to the sender's seq and treat it as a new call
-            if sip_res.cseq != self.curr_cseq:
+            if int(sip_res.cseq) != self.curr_cseq:
                 self.log("Received out-of-order cseq. Discarding")
                 return
             # ONLY for receiving a response. Checks if responding to the right method.
             # we don't care if we receive a message w/ a diff method if it's a request
             # bc it may mean it's a new type of request
-            if self.last_msg and self.last_msg.response and self.last_msg.method != sip_res.method:
+            if self.last_msg and sip_res.response and self.last_msg.method != sip_res.method:
                 self.log("Received response to a different method. Discarding")
+                self.log(f"{self.last_msg.method} {sip_res.method}")
                 return
         
         # if all good, hand off to message mux
@@ -558,8 +604,8 @@ class SessionHandler:
         # save received rtp info. Since SHOULD only be 
         # one media stream we can just get index 0
         self.remote_rtp_ip = ret_addr
-        self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["fmt"]
-        self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["port"]
+        self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["port"]
+        self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["fmt"]
 
         # save local rtp info
         self.local_rtp_ip = self.local_ip
@@ -577,13 +623,36 @@ class SessionHandler:
         self.remote_port        = int(sip_res.src_port)
         self.remote_username    = sip_res.src_username
         self.remote_tag         = sip_res.src_tag
+        self.local_tag          = self.last_msg.dest_tag
         
         # update connection state and sip data
         self.call_id = sip_res.call_id
         self.curr_cseq += 1
         self.state = self._CONNECTED
-        self.log(f'Successfully connected to {self.remote_username}@{self.remote_ip}:{self.remote_port}')
-    def _handle_bye(self, sip_res, ret_addr): pass
+        self.log(f'Successfully connected to <{self.remote_username}@{self.remote_ip}:{self.remote_port}>')
+    def _handle_bye(self, sip_res, ret_addr):
+        sip_okbye = SipPacket()
+        sip_okbye.init(
+            # mirror these from the invite
+            method          = SipPacket.BYE,
+            call_id         = self.call_id,
+            cseq            = self.curr_cseq,
+            src_ip          = self.local_ip,
+            src_port        = self.local_port,
+            dest_ip         = self.remote_ip,
+            dest_port       = self.remote_port,
+            src_username    = self.local_username,
+            dest_username   = self.remote_username,
+            src_tag         = self.local_tag,
+            dest_tag        = self.remote_tag,
+            response        = SipPacket.OK200
+        )
+
+        self.sock.sendto(sip_okbye.encode(), (self.remote_ip, self.remote_port))
+        
+        self.log(f"Disconnecting from <{self.remote_username}@{self.remote_ip}:{self.remote_port}>")
+        self.state = self._IDLE
+        self.reset()
 
     def _handle_res_ok(self, sip_res, ret_addr): 
         if not self.last_msg:
@@ -629,12 +698,13 @@ class SessionHandler:
             self.last_msg = sip_ack
             self.curr_cseq += 1
             self.state = self._CONNECTED
-            self.log(f'Successfully connected to {self.remote_username}@{self.remote_ip}:{self.remote_port}')
+            self.log(f'Successfully connected to <{self.remote_username}@{self.remote_ip}:{self.remote_port}>')
 
         # TODO: THIS 
         if self.last_msg.method == SipPacket.BYE:
-            pass
-
+            self.log(f"<{self.remote_username}@{self.remote_ip}:{self.remote_port}> is Disconnecting...")
+            self.state = self._IDLE
+            self.reset()
 
     def _handle_res_busy(self, sip_res, ret_addr): 
         self.log("Dead code kekw")
@@ -670,8 +740,18 @@ if __name__ == "__main__":
     sess_b.open()
 
     time.sleep(1)
-
     sess_a.connect_to('127.0.0.1', 6000, 'sess_b')
+    
+    time.sleep(0.5)
+    print("sess_a", sess_a.local_rtp_port, sess_a.remote_rtp_port, sess_a.rtp_codecs)
+    print("sess_b", sess_b.local_rtp_port, sess_b.remote_rtp_port, sess_b.rtp_codecs)
+
+    time.sleep(0.5)
+    sess_b.send_disconnect()
+    
+    time.sleep(4)
+    print("sess_a", sess_a.local_rtp_port, sess_a.remote_rtp_port, sess_a.rtp_codecs)
+    print("sess_b", sess_b.local_rtp_port, sess_b.remote_rtp_port, sess_b.rtp_codecs)
 
 
 
