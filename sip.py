@@ -1,6 +1,10 @@
 import time
-import re
-
+import socket
+import uuid
+from threading import Thread
+import logging
+import traceback
+import sys
 
 class SipPacket:
     """Bare-bones implementation of an SIP packet following the specifications of RFC 3261. Only implements strictly necessary headers and features."""
@@ -43,7 +47,7 @@ class SipPacket:
         self.content_type = None
         self.content_length = None
 
-    def init(self, method, call_id, cseq, src_ip, src_port, dest_ip, dest_port, response=None, src_username='-', dest_username='-', src_tag=None, dest_tag=None, sdp_pkt:SdpPacket=None, **kwargs):
+    def init(self, method, call_id, cseq, src_ip, src_port, dest_ip, dest_port, response=None, src_username='Annonymous', dest_username='-', src_tag=None, dest_tag=None, sdp_pkt:SdpPacket=None, **kwargs):
         """ used to initialize the values of the different fields. """
         if method not in SipPacket._VALID_METHODS:
             print("INVALID SIP PACKET: Invalid or unsupported method. Valid methods are " + ', '.join(SipPacket._VALID_METHODS))
@@ -67,6 +71,8 @@ class SipPacket:
         self.response = response
         self.call_id = call_id
         self.cseq = cseq
+
+        self.sdp_pkt = sdp_pkt
 
         if sdp_pkt:
             self.content = sdp_pkt.getAsText()
@@ -105,6 +111,7 @@ class SipPacket:
         return_data = '\r\n'.join(data) 
         if self.content:
             return_data += self.content
+        return_data += '\r\n\r\n'
         return return_data
 
     def encode(self):
@@ -175,6 +182,8 @@ class SipPacket:
         
         if data_line_start is not None:
             self.content = '\r\n'.join(lines[data_line_start:])
+            self.sdp_pkt = SdpPacket()
+            self.sdp_pkt.decode(self.content.encode('utf-8'))
 
 
 class SdpPacket:
@@ -278,109 +287,495 @@ class SdpPacket:
                 media_desc['fmt'] = fields[3:]
                 self.media_streams.append(media_desc)
 
-if __name__ == "__main__":
-    sdp_packet = SdpPacket()
-    sdp_packet.init('notgian', '127.0.0.1', session_name='notgian session')
+
+class SessionHandler:
+    # Session states
+    _CLOSED = 1       # not listening or connected in any capacity.
+    _IDLE = 2         # listeing, but not connected
+    _CONNECTED = 3    # connected 
+
+    _LOG_MARKER = "SESSION HANDLER"
+
+    def __init__(self, src_ip, src_port, username='Annonymous'):
+        self.local_ip = src_ip
+        self.local_port = src_port
+        self.local_username = username
+        self.local_tag = None
+
+        self.remote_ip = None
+        self.remote_port = None
+        self.remote_username = None
+        self.remote_tag = None
+
+        self.sock = None
+        
+        # CLOSED, IDLE, CONNECTED
+        self.state = self._CLOSED
+        # indicates the last sent message. Set to none once responded to or when no longer awaiting the message.
+        self.last_msg = None
+
+        # sip things
+        self.curr_cseq = 1
+        self.call_id = None
+
+        # sip-rtp things: only set after connection
+        self.local_rtp_ip = None
+        self.local_rtp_port = None
+        self.remote_rtp_ip = None
+        self.remote_rtp_port = None
+        self.rtp_codecs = None
+       
+        # for a callback function on connect/disconnect
+        self.on_connect = None
+        self.on_disconnect = None
+
+        # other options
+        self.sock_timeout = 3    # note: yes this is seconds, you forgetful bum
+        self.recv_buffer = 2048
+
+        sip_logger = logging.getLogger(f'sip-logger-{self.local_username}@{self.local_ip}:{self.local_port}')
+        if not sip_logger.handlers:
+            sip_logger.setLevel(logging.DEBUG)
+            handler = logging.StreamHandler(sys.stdout)
+            handler.setLevel(logging.DEBUG)
+
+            handler.setFormatter(logging.Formatter(
+                f'[%(asctime)s] [%(levelname)s] [{self.local_username}@{self.local_ip}:{self.local_port} IN %(threadName)s] %(message)s',
+                datefmt='%H:%M:%S'
+            ))
+            sip_logger.addHandler(handler)
+
+        self.sip_logger = sip_logger
+
+        self.sip_logger.debug('Created Session Handler!')
+
+    def connect_to(self, dest_ip, dest_port, dest_username='Annonymous'):
+        """ Attempts to connect to another host. Only sends the message. Does not handle the logic to wait for the connection. Does not set the call attributes. The call attributes are only updated upon receiving the receipt of the 200 OK."""
+        if self.sock is None:
+            self.log("No SIP socket. Please open one first.")
+            return
+        
+        # construct an SDP packet
+        rtp_port = self.find_port_pair(40000,50000)
+        sdp_pkt = SdpPacket()
+        sdp_pkt.init(username=self.local_username, 
+                     ip4addr=self.local_ip, 
+                     rtpport=rtp_port, 
+                     session_name=f'{self.local_username} & {dest_username}')
+
+        # then construct an SIP packet
+        call_id = f"{str(uuid.uuid4())}@{self.local_ip}"
+        src_tag = uuid.uuid4().hex[:12]
+       
+        sip_pkt = SipPacket()
+        sip_pkt.init(
+            method=SipPacket.INVITE,
+            call_id=call_id,
+            cseq=self.curr_cseq,
+            src_ip=self.local_ip,
+            src_port=self.local_port,
+            dest_ip=dest_ip,
+            dest_port=dest_port,
+            src_username=self.local_username,
+            dest_username=dest_username,
+            src_tag=src_tag,
+            sdp_pkt=sdp_pkt
+        )
+
+        self.log(f'Attempting to connect to {dest_username}@{dest_ip}:{dest_port}')
+        self.sock.sendto(sip_pkt.encode(), (dest_ip, dest_port))
+        
+        self.last_msg = sip_pkt
+
+        # set local rtp stream info now.
+        self.local_rtp_ip = self.local_ip
+        self.local_rtp_port = rtp_port
+        # not saving the media codecs yet, since it will depend on what we get back
+
+    def disconnect(self):
+        """ Sends a BYE message and gets ready to close the SIP socket"""
+        pass
+
+    def open(self):
+        """ Opens an SIP socket if not open yet, and starts listening """
+        if self.sock is None:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.sock.settimeout(self.sock_timeout)
+            self.sock.bind((self.local_ip, self.local_port))
+        
+        self.state = self._IDLE
+
+        def listen():
+            self.log(f'Started listening on {self.local_ip}:{self.local_port}')
+            while self.state != self._CLOSED:
+                try:
+                    data, ret_addr = self.sock.recvfrom(self.recv_buffer)
+                    self._handle_message(data, ret_addr)
+                except socket.timeout:
+                        continue
+                except Exception as err:
+                    self.log(f'Unexpected Exception: {err}')
+                    traceback.print_exc()
+                    break
+            self.log('Listening has stopped!')
+        Thread(name=self.local_username + ' Thread', target=listen, daemon=False).start()
+
+    def close(self):
+        """ Closes the SIP socket. Note that this is NOT a graceful disconnect and does not care whether there is an ongoing connection. """
+        pass
+
+    def log(self, message):
+        """ A convenience function for printing/logging for this class """
+        self.sip_logger.debug(message)
+        # print(f"[{self._LOG_MARKER}]", message)
     
-    cid = '123456789'
+    # =========================
+    #
+    #   Message Handlers
+    #
+    # =========================
+        
+    def _handle_message(self, message_bytes, ret_addr):
+        """ Handles the processing of received SIP messages. Only does verification and hands it off to a message multiplexer to figure out what to do. """
+        try:
+            sip_res = SipPacket()
+            sip_res.decode(message_bytes)
+        except:
+            self.log("Could not decode message. Possibly received a non-valid SIP packet.")
+            return
+        
+        # check if from a different source if applicable
+        if self.remote_ip and self.remote_port and (self.remote_ip != ret_addr[0] or self.remote_port != ret_addr[1]):
+            self.log("Received message from an unexpected source. Discarding.")
+            return
 
-    src_port = 5000
-    dst_port = 6000
+        # if connected, check signature and sequence
+        if self.state == self._CONNECTED:
+            # determine which tags are the remote and local tag, for when sender/receiver switch
+            if sip_res.dest_ip == self.local_ip:
+                local_tag = sip_res.dest_tag
+                remote_tag = sip_res.src_tag
+            elif sip_res.src_ip == self.local_ip:
+                local_tag = sip_res.src_tag
+                remote_tag = sip_res.dest_tag
 
-    print('\n\n'+'INVITE ================','\n\n')
+            # call_id
+            if sip_res.call_id != self.call_id:
+                self.log("Received message with unmatched Call-ID. Discarding.")
+                return
+            # local tag
+            if local_tag != self.local_tag:
+                self.log("Received message with unmatched local tag. Discarding.")
+                return
+            # remote tag
+            if remote_tag != self.remote_tag:
+                self.log("Received message with unmatched remote tag. Discarding.")
+                return
+            pass 
 
-    sip_packet1 = SipPacket()
-    sip_packet1.init(method=SipPacket.INVITE,
-                     call_id=cid, 
-                     cseq=1,
-                     src_ip='127.0.0.1',
-                     src_port=src_port,
-                     dest_ip='127.0.0.1',
-                     dest_port=dst_port,
-                     src_username='bob',
-                     dest_username='alice',
-                     src_tag='tag-a@bob',
-                     sdp_pkt=sdp_packet)
+            # check seq, and what it is responding to
+            # if not connected, we don't care abt the seq, the receiver, 
+            # will adjust to the sender's seq and treat it as a new call
+            if sip_res.cseq != self.curr_cseq:
+                self.log("Received out-of-order cseq. Discarding")
+                return
+            # ONLY for receiving a response. Checks if responding to the right method.
+            # we don't care if we receive a message w/ a diff method if it's a request
+            # bc it may mean it's a new type of request
+            if self.last_msg and self.last_msg.response and self.last_msg.method != sip_res.method:
+                self.log("Received response to a different method. Discarding")
+                return
+        
+        # if all good, hand off to message mux
+        self._message_mux(sip_res, ret_addr)
 
-    print(sip_packet1.getAsText())
-    sip_packet2 = SipPacket()
-    sip_packet2.decode(sip_packet1.encode())
-    print('\n\n' + sip_packet2.getAsText())
+    def _message_mux(self, sip_res, ret_addr):
+        """ Multiplexer for the received message. Hands it off to the appropriate handler functions in this class """
+        message_type = "response" if sip_res.response else "request"
 
-    print('\n\n'+'200 OK ================','\n\n')
-    sip_packet1 = SipPacket()
-    sip_packet1.init(method=SipPacket.INVITE,
-                     call_id=cid, 
-                     cseq=1,
-                     src_ip='127.0.0.1',
-                     src_port=src_port,
-                     dest_ip='127.0.0.1',
-                     dest_port=dst_port,
-                     src_username='bob',
-                     dest_username='alice',
-                     src_tag='tag-a@bob',
-                     sdp_pkt=sdp_packet,
-                     response=SipPacket.OK200,
-                     dest_tag='tag-b@alice')
+        if message_type == "request":
+            if sip_res.method == SipPacket.INVITE:
+                self._handle_invite(sip_res, ret_addr)
+            elif sip_res.method == SipPacket.ACK:
+                self._handle_ack(sip_res, ret_addr)
+            elif sip_res.method == SipPacket.BYE:
+                self._handle_bye(sip_res, ret_addr)
+            else:
+                self.log("Received message with unsupported method. Discarding")
+                return
+        
+        # receipt of a response means there MUST be a last message.
+        # the code here will run under that assumption
+        if message_type == "response":
+            if sip_res.response == SipPacket.OK200:
+                self._handle_res_ok(sip_res, ret_addr)
+            # these others might effectively be dead code but eh
+            elif sip_res.response == SipPacket.BUSY486:
+                self._handle_res_busy(sip_res, ret_addr)
+            elif sip_res.response == SipPacket.ERR500:
+                self._handle_res_err(sip_res, ret_addr)
+            else:
+                self.log("Received message with unsupported response type. Discarding")
+                return
 
-    print(sip_packet1.getAsText())
-    sip_packet2 = SipPacket()
-    sip_packet2.decode(sip_packet1.encode())
-    print('\n\n' + sip_packet2.getAsText())
+        # take appropriate action
 
-    print('\n\n'+'ACK ================','\n\n')
-    sip_packet1 = SipPacket()
-    sip_packet1.init(method=SipPacket.ACK,
-                     call_id=cid, 
-                     cseq=1,
-                     src_ip='127.0.0.1',
-                     src_port=src_port,
-                     dest_ip='127.0.0.1',
-                     dest_port=dst_port,
-                     src_username='bob',
-                     dest_username='alice',
-                     src_tag='tag-a@bob',
-                     dest_tag='tag-b@alice')
+    def _handle_invite(self, sip_res, ret_addr):
+        # construct an SDP packet
+        rtp_port = self.find_port_pair(50000, 60000)
+        sdp_pkt = SdpPacket()
+        sdp_pkt.init(username=self.local_username, 
+                     ip4addr=self.local_ip, 
+                     rtpport=rtp_port, 
+                     session_name=f'{self.local_username} & {sip_res.src_username}')
 
-    print(sip_packet1.getAsText())
-    sip_packet2 = SipPacket()
-    sip_packet2.decode(sip_packet1.encode())
-    print('\n\n' + sip_packet2.getAsText())
+        # then construct an SIP packet
+        dest_tag = uuid.uuid4().hex[:12]
+       
+        sip_200ok = SipPacket()
+        sip_200ok.init(
+            # mirror these from the invite
+            method          = sip_res.method,
+            call_id         = sip_res.call_id,
+            cseq            = sip_res.cseq,
+            src_ip          = sip_res.src_ip,
+            src_port        = sip_res.src_port,
+            dest_ip         = sip_res.dest_ip,
+            dest_port       = sip_res.dest_port,
+            src_username    = sip_res.src_username,
+            dest_username   = sip_res.dest_username,
+            src_tag         = sip_res.src_tag,
+            # new fields 
+            dest_tag        = dest_tag,
+            sdp_pkt         = sdp_pkt,
+            response        = SipPacket.OK200
+        )
 
-    print('\n\n'+'BYE ================','\n\n')
-    sip_packet1 = SipPacket()
-    sip_packet1.init(method=SipPacket.BYE,
-                     call_id=cid, 
-                     cseq=1,
-                     src_ip='127.0.0.1',
-                     src_port=dst_port,
-                     dest_ip='127.0.0.1',
-                     dest_port=src_port,
-                     dest_username='bob',
-                     src_username='alice',
-                     dest_tag='tag-a@bob',
-                     src_tag='tag-b@alice')
+        # save received rtp info. Since SHOULD only be 
+        # one media stream we can just get index 0
+        self.remote_rtp_ip = ret_addr
+        self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["fmt"]
+        self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["port"]
 
-    print(sip_packet1.getAsText())
-    sip_packet2 = SipPacket()
-    sip_packet2.decode(sip_packet1.encode())
-    print('\n\n' + sip_packet2.getAsText())
+        # save local rtp info
+        self.local_rtp_ip = self.local_ip
+        self.local_rtp_port = rtp_port
 
-    print('\n\n'+'200 OK ================','\n\n')
-    sip_packet1 = SipPacket()
-    sip_packet1.init(method=SipPacket.BYE,
-                     call_id=cid, 
-                     cseq=1,
-                     src_ip='127.0.0.1',
-                     src_port=dst_port,
-                     dest_ip='127.0.0.1',
-                     dest_port=src_port,
-                     dest_username='bob',
-                     src_username='alice',
-                     dest_tag='tag-a@bob',
-                     src_tag='tag-b@alice')
+        self.sock.sendto(sip_200ok.encode(), ret_addr)
+        self.last_msg = sip_200ok # to later save the info on receipt of the ack
 
-    print(sip_packet1.getAsText())
-    sip_packet2 = SipPacket()
-    sip_packet2.decode(sip_packet1.encode())
-    print('\n\n' + sip_packet2.getAsText())
+    def _handle_ack(self, sip_res, ret_addr):
+        """ Used to finally save the info of the connection. Indicates the connection has been established """
+        if not self.last_msg or not self.last_msg.response or self.last_msg.response != SipPacket.OK200:
+            self.log("Last message sent was not a 200 OK response to an invite. Disregarding this ACK message")
+
+        self.remote_ip          = sip_res.src_ip
+        self.remote_port        = int(sip_res.src_port)
+        self.remote_username    = sip_res.src_username
+        self.remote_tag         = sip_res.src_tag
+        
+        # update connection state and sip data
+        self.call_id = sip_res.call_id
+        self.curr_cseq += 1
+        self.state = self._CONNECTED
+    def _handle_bye(self, sip_res, ret_addr): pass
+
+    def _handle_res_ok(self, sip_res, ret_addr): 
+        if not self.last_msg:
+            self.log("No last message that this is responding to. Discarding")
+            return
+
+        # if received from an INVITE
+        if self.last_msg.method == SipPacket.INVITE:
+            if not sip_res.sdp_pkt:
+                self.log("Response to invite: No SDP Info received. Discarding.")
+                return
+            
+            # save remote rtp info
+            self.remote_rtp_ip = ret_addr
+            self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["port"]
+            self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["fmt"]
+
+            # record remote ip, port, etc.
+            self.remote_ip          = sip_res.dest_ip
+            self.remote_port        = int(sip_res.dest_port)
+            self.remote_username    = sip_res.dest_username
+            self.remote_tag         = sip_res.dest_tag
+            self.call_id            = sip_res.call_id
+
+            # send an ack message
+            sip_ack = SipPacket()
+            sip_ack.init(
+                # mirror these from the invite
+                method          = SipPacket.ACK,
+                call_id         = self.call_id,
+                cseq            = self.curr_cseq,
+                src_ip          = self.local_ip,
+                src_port        = self.local_port,
+                dest_ip         = self.remote_ip,
+                dest_port       = self.remote_port,
+                src_username    = self.local_username,
+                dest_username   = self.remote_username,
+                src_tag         = self.local_tag,
+                dest_tag        = self.remote_tag,
+            )
+
+            self.sock.sendto(sip_ack.encode(), (self.remote_ip, self.remote_port))
+            self.last_msg = sip_ack
+            self.curr_cseq += 1
+            self.state = self._CONNECTED
+
+        # TODO: THIS 
+        if self.last_msg.method == SipPacket.BYE:
+            pass
+
+
+    def _handle_res_busy(self, sip_res, ret_addr): 
+        self.log("Dead code kekw")
+        return
+    def _handle_res_err(self, sip_res, ret_addr):
+        self.log("Dead code kekw")
+        return
+
+    def find_port_pair(self, start_range=40000, end_range=60000):
+        """ Finds an available pair of consecutive even and odd ports that can be used for RTP and RTCP. Returns only the first port in this pair as it is implied that they are consecutive. """
+        for port in range(start_range, end_range, 2):
+            try:
+                rtpsock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                rtcpsock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                rtpsock.bind(('', port))
+                rtcpsock.bind(('', port + 1))
+                rtpsock.close()
+                rtcpsock.close()
+
+                return port
+            except:
+                continue
+        return None
+
+
+
+
+if __name__ == "__main__": 
+    sess_a = SessionHandler('127.0.0.1', 5000, 'sess_a')
+    sess_b = SessionHandler('127.0.0.1', 6000, 'sess_b')
+
+    sess_a.open()
+    sess_b.open()
+
+    time.sleep(1)
+
+    sess_a.connect_to('127.0.0.1', 6000, 'sess_b')
+
+
+
+
+# if __name__ == "__main__":
+#     sdp_packet_a = SdpPacket()
+#     sdp_packet_a.init('notgian', '127.0.0.1', session_name='notgian session', rtpport=7200)
+#
+#     sdp_packet_a = SdpPacket()
+#     sdp_packet_a.init('notgian', '127.0.0.1', session_name='notgian session', rtpport=7300)
+#
+#     cid = '123456789'
+#
+#     src_port = 5000
+#     dst_port = 6000
+#
+#     print('\n\n'+'INVITE ================','\n\n')
+#
+#     sip_packet1 = SipPacket()
+#     sip_packet1.init(method=SipPacket.INVITE,
+#                      call_id=cid, 
+#                      cseq=1,
+#                      src_ip='127.0.0.1',
+#                      src_port=src_port,
+#                      dest_ip='127.0.0.1',
+#                      dest_port=dst_port,
+#                      src_username='bob',
+#                      dest_username='alice',
+#                      src_tag='tag-a@bob',
+#                      sdp_pkt=sdp_packet_a)
+#
+#     print(sip_packet1.getAsText())
+#     sip_packet2 = SipPacket()
+#     sip_packet2.decode(sip_packet1.encode())
+#     print('\n\n' + sip_packet2.getAsText())
+#
+#     print('\n\n'+'200 OK ================','\n\n')
+#     sip_packet1 = SipPacket()
+#     sip_packet1.init(method=SipPacket.INVITE,
+#                      call_id=cid, 
+#                      cseq=1,
+#                      src_ip='127.0.0.1',
+#                      src_port=src_port,
+#                      dest_ip='127.0.0.1',
+#                      dest_port=dst_port,
+#                      src_username='bob',
+#                      dest_username='alice',
+#                      src_tag='tag-a@bob',
+#                      sdp_pkt=sdp_packet_a,
+#                      response=SipPacket.OK200,
+#                      dest_tag='tag-b@alice')
+#
+#     print(sip_packet1.getAsText())
+#     sip_packet2 = SipPacket()
+#     sip_packet2.decode(sip_packet1.encode())
+#     print('\n\n' + sip_packet2.getAsText())
+#
+#     print('\n\n'+'ACK ================','\n\n')
+#     sip_packet1 = SipPacket()
+#     sip_packet1.init(method=SipPacket.ACK,
+#                      call_id=cid, 
+#                      cseq=1,
+#                      src_ip='127.0.0.1',
+#                      src_port=src_port,
+#                      dest_ip='127.0.0.1',
+#                      dest_port=dst_port,
+#                      src_username='bob',
+#                      dest_username='alice',
+#                      src_tag='tag-a@bob',
+#                      dest_tag='tag-b@alice')
+#
+#     print(sip_packet1.getAsText())
+#     sip_packet2 = SipPacket()
+#     sip_packet2.decode(sip_packet1.encode())
+#     print('\n\n' + sip_packet2.getAsText())
+#
+#     print('\n\n'+'BYE ================','\n\n')
+#     sip_packet1 = SipPacket()
+#     sip_packet1.init(method=SipPacket.BYE,
+#                      call_id=cid, 
+#                      cseq=1,
+#                      src_ip='127.0.0.1',
+#                      src_port=dst_port,
+#                      dest_ip='127.0.0.1',
+#                      dest_port=src_port,
+#                      dest_username='bob',
+#                      src_username='alice',
+#                      dest_tag='tag-a@bob',
+#                      src_tag='tag-b@alice')
+#
+#     print(sip_packet1.getAsText())
+#     sip_packet2 = SipPacket()
+#     sip_packet2.decode(sip_packet1.encode())
+#     print('\n\n' + sip_packet2.getAsText())
+#
+#     print('\n\n'+'200 OK ================','\n\n')
+#     sip_packet1 = SipPacket()
+#     sip_packet1.init(method=SipPacket.BYE,
+#                      call_id=cid, 
+#                      cseq=1,
+#                      src_ip='127.0.0.1',
+#                      src_port=dst_port,
+#                      dest_ip='127.0.0.1',
+#                      dest_port=src_port,
+#                      dest_username='bob',
+#                      src_username='alice',
+#                      dest_tag='tag-a@bob',
+#                      src_tag='tag-b@alice')
+#
+#     print(sip_packet1.getAsText())
+#     sip_packet2 = SipPacket()
+#     sip_packet2.decode(sip_packet1.encode())
+#     print('\n\n' + sip_packet2.getAsText())
