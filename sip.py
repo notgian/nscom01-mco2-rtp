@@ -296,7 +296,7 @@ class SessionHandler:
 
     _LOG_MARKER = "SESSION HANDLER"
 
-    def __init__(self, src_ip, src_port, username='Annonymous'):
+    def __init__(self, src_ip, src_port, username='Annonymous', on_connect_cb=None, on_disconnect_cb=None):
         self.local_ip = src_ip
         self.local_port = src_port
         self.local_username = username
@@ -315,8 +315,8 @@ class SessionHandler:
         self.reset()
        
         # for a callback function on connect/disconnect
-        self.on_connect = None
-        self.on_disconnect = None
+        self.on_connect = on_connect_cb
+        self.on_disconnect = on_disconnect_cb
 
         # other options
         self.sock_timeout = 3    # note: yes this is seconds, you forgetful bum
@@ -410,9 +410,11 @@ class SessionHandler:
 
         # wait for a bit then teardown the connection
         def wait_and_teardown():
+            if self.state != self._CONNECTED: return
             time.sleep(self.sock_timeout)
             self.state = self._IDLE
             self.reset()
+            if self.on_disconnect: self.on_disconnect()
 
         Thread(target=wait_and_teardown, daemon=True).start()
 
@@ -630,6 +632,7 @@ class SessionHandler:
         self.curr_cseq += 1
         self.state = self._CONNECTED
         self.log(f'Successfully connected to <{self.remote_username}@{self.remote_ip}:{self.remote_port}>')
+        if self.on_connect: self.on_connect()
     def _handle_bye(self, sip_res, ret_addr):
         sip_okbye = SipPacket()
         sip_okbye.init(
@@ -650,9 +653,11 @@ class SessionHandler:
 
         self.sock.sendto(sip_okbye.encode(), (self.remote_ip, self.remote_port))
         
-        self.log(f"Disconnecting from <{self.remote_username}@{self.remote_ip}:{self.remote_port}>")
-        self.state = self._IDLE
-        self.reset()
+        if self.state == self._CONNECTED:
+            self.log(f"Disconnecting from <{self.remote_username}@{self.remote_ip}:{self.remote_port}>")
+            self.state = self._IDLE
+            self.reset()
+            if self.on_disconnect: self.on_disconnect()
 
     def _handle_res_ok(self, sip_res, ret_addr): 
         if not self.last_msg:
@@ -699,12 +704,14 @@ class SessionHandler:
             self.curr_cseq += 1
             self.state = self._CONNECTED
             self.log(f'Successfully connected to <{self.remote_username}@{self.remote_ip}:{self.remote_port}>')
+            if self.on_connect: self.on_connect()
 
         # TODO: THIS 
-        if self.last_msg.method == SipPacket.BYE:
+        if self.last_msg.method == SipPacket.BYE and self.state == self._CONNECTED:
             self.log(f"<{self.remote_username}@{self.remote_ip}:{self.remote_port}> is Disconnecting...")
             self.state = self._IDLE
             self.reset()
+            if self.on_disconnect: self.on_disconnect()
 
     def _handle_res_busy(self, sip_res, ret_addr): 
         self.log("Dead code kekw")
