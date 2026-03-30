@@ -495,10 +495,13 @@ class SessionHandler:
 
         if message_type == "request":
             if sip_res.method == SipPacket.INVITE:
+                self.log('Handling INVITE message')
                 self._handle_invite(sip_res, ret_addr)
             elif sip_res.method == SipPacket.ACK:
+                self.log('Handling ACK message')
                 self._handle_ack(sip_res, ret_addr)
             elif sip_res.method == SipPacket.BYE:
+                self.log('Handling BYE message')
                 self._handle_bye(sip_res, ret_addr)
             else:
                 self.log("Received message with unsupported method. Discarding")
@@ -507,6 +510,7 @@ class SessionHandler:
         # receipt of a response means there MUST be a last message.
         # the code here will run under that assumption
         if message_type == "response":
+            self.log('Handling response message ' + sip_res.response)
             if sip_res.response == SipPacket.OK200:
                 self._handle_res_ok(sip_res, ret_addr)
             # these others might effectively be dead code but eh
@@ -578,6 +582,7 @@ class SessionHandler:
         self.call_id = sip_res.call_id
         self.curr_cseq += 1
         self.state = self._CONNECTED
+        self.log(f'Successfully connected to {self.remote_username}@{self.remote_ip}:{self.remote_port}')
     def _handle_bye(self, sip_res, ret_addr): pass
 
     def _handle_res_ok(self, sip_res, ret_addr): 
@@ -624,6 +629,7 @@ class SessionHandler:
             self.last_msg = sip_ack
             self.curr_cseq += 1
             self.state = self._CONNECTED
+            self.log(f'Successfully connected to {self.remote_username}@{self.remote_ip}:{self.remote_port}')
 
         # TODO: THIS 
         if self.last_msg.method == SipPacket.BYE:
