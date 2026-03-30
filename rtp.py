@@ -5,9 +5,10 @@ class RtpPacket:
     header = bytearray(HEADER_SIZE)
 
     def __init__(self):
-        pass
+        self.header = None
+        self.payload = None
 
-    def encode(self, version, padding, extension, cc, seqnum, marker, pt, ssrc, payload):
+    def init(self, version, padding, extension, cc, seqnum, marker, pt, ssrc, payload):
         """Encode the RTP packet with header fields and payload."""
         timestamp = int(time())
         header = bytearray(HEADER_SIZE)
@@ -48,6 +49,10 @@ class RtpPacket:
         # Get the payload from the argument
         self.payload = payload
 
+    def encode(self):
+        """Return RTP packet. Changed to be this way for parity with the rest of the code. """
+        return self.header + self.payload
+
     def decode(self, byteStream):
         """Decode the RTP packet."""
         self.header = bytearray(byteStream[:HEADER_SIZE])
@@ -76,6 +81,3 @@ class RtpPacket:
         """Return payload."""
         return self.payload
 
-    def getPacket(self):
-        """Return RTP packet."""
-        return self.header + self.payload
