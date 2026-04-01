@@ -5,16 +5,32 @@ import soundfile as sf
 from threading import Thread
 
 
+SAMPLE_LENGTH_MS = 20
+SAMPLE_LENGTH_SEC = SAMPLE_LENGTH_MS/1000
+
+
 class AudioPlayer:
     """ Dead simple class to play audio and manage a simple audio stream """
     def __init__(self, codec='PCMU', sample_rate=8000):
         if codec not in ['PCMU', 'PCMA']:
             raise ValueError('Invalid codec specified. Only PCMU and PCMA are supported')
 
-        self.chunk_size = int(0.02 * sample_rate)  # 20ms at 8000Hz
+        self.chunk_size = int(SAMPLE_LENGTH_SEC * sample_rate)  # 20ms at 8000Hz
         self.sample_rate = sample_rate
         self.codec = codec
         self.audio_queue = queue.Queue()
+
+        self.is_playing = False
+        self._pyaudio = pyaudio.PyAudio()
+
+        self.stream = self._pyaudio.open(
+                format=pyaudio.paInt16,
+                channels=1,
+                rate=self.sample_rate,
+                output=True,
+                input=False,
+                frames_per_buffer=self.chunk_size,
+        )
 
     def push_rtp_payload(self, payload):
         self.audio_queue.put(payload)
@@ -31,19 +47,7 @@ class AudioPlayer:
                 print(f'thread died or smth {e}')
 
     def start(self):
-        # can be used so if audio stream is reopened
-        self.audio_queue = queue.Queue()
-        self.is_playing = False
-        self._pyaudio = pyaudio.PyAudio()
-
-        self.stream = self._pyaudio.open(
-                format=pyaudio.paInt16,
-                channels=1,
-                rate=self.sample_rate,
-                output=True,
-                input=False,
-                frames_per_buffer=self.chunk_size,
-        )
+        self.stream.start_stream()
         
         # play the audio
         self.is_playing = True
@@ -52,8 +56,11 @@ class AudioPlayer:
     def stop(self):
         self.is_playing = False
         self.stream.stop_stream()
+
+    def close(self):
         self.stream.close()
         self._pyaudio.terminate()
+
         
 def main():
     # not included in the commit, pls use ur own file
@@ -67,7 +74,7 @@ def main():
 
         print(f"Playing {filename} ({samplerate}Hz)...")
 
-        chunk_size = int(samplerate * 0.02) # 20ms: 8000 * 0.02
+        chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) # 20ms: 8000 * 0.02
         for i in range(0, len(data), chunk_size):
             chunk = data[i:i + chunk_size].tobytes()
             player.push_rtp_payload(chunk)

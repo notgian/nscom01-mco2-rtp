@@ -2,7 +2,7 @@ from sip import SdpPacket as sdp
 from sip import SdpPacket as sdp
 from sip import SipPacket as sip
 from sip import SessionHandler
-from audio import AudioPlayer
+from audio import AudioPlayer, SAMPLE_LENGTH_SEC
 from threading import Thread
 from rtp import RtpPacket
 
@@ -78,7 +78,6 @@ class Client:
 
         # init the audio player here
         self.player = AudioPlayer(sample_rate=8000)
-        self.player.start()
 
         # other options
         self._buffsize = 2048
@@ -152,22 +151,36 @@ class Client:
 
         self.log("RTP listener has stopped.")
 
-    def _send_audio_stream(self):
-        filename = 'tox.wav'
-        data, samplerate = sf.read(filename, dtype='int16')
+    def _send_audio_stream(self, filename):
+        if self.player.is_playing:
+            self.log(f"Cannot play audio {filename}: audio stream is already playing audio")
+            return
+        # start the audio player
+        self.player.start()
+
+        try:
+            data, samplerate = sf.read(filename, dtype='int16')
+        except sf.LibsndfileError as e:
+            self.log(f'Failed to open file! {e}')
+            return
 
         remote_rtp_ip = self.session.remote_rtp_ip
         remote_rtp_port = self.session.remote_rtp_port
         
-        self.log(f"Streaming {filename} to ({samplerate}Hz)...")
+        self.log(f"Streaming {filename} ({samplerate}Hz) to {remote_rtp_ip}:{remote_rtp_port}...")
 
         if not self.sender_info['ssrc']:
             self.sender_info['ssrc'] = random.randint(100000,999999)
 
-        chunk_size = int(samplerate * 0.02) # 20ms: 8000 * 0.02
+        chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
+        interval = SAMPLE_LENGTH_SEC * 0.95  # a little faster than the actual thingy
 
-        for i in range(0, len(data), chunk_size):
-            audio_slice = data[i:i + chunk_size]
+        i = 0;
+        chunk_indices = range(0, len(data), chunk_size)
+        chunk_index = 0
+
+        while chunk_index in chunk_indices and self.player.is_playing:
+            audio_slice = data[chunk_index:chunk_index + chunk_size]
             chunk = audio_slice.astype('>i2').tobytes()
 
             rtp_pkt = RtpPacket()
@@ -181,12 +194,25 @@ class Client:
                          ssrc=self.sender_info['ssrc'],
                          payload=chunk,
                          ts = self.sender_info['timestamp'])
-
             self.rtp_sock.sendto(rtp_pkt.encode(), (remote_rtp_ip, remote_rtp_port))
+
+            time.sleep(interval)
+
+            # increment this stuff for next iteration
             self.sender_info['seq'] = (self.sender_info['seq'] + 1) % (2**16)
             self.sender_info['timestamp'] = (self.sender_info['timestamp'] + chunk_size) % (2**32)
 
-            time.sleep(0.018)
+            i += 1
+            chunk_index = chunk_indices[i]
+
+        self.log("Audio streaming has ended.")
+
+    def _stop_audio_stream(self):
+        if not self.player.is_playing:
+            self.logger("Cannot stop audio stream. Player is not playing any audio.")
+            return
+
+        self.player.stop()
 
     def close(self):
         if self.sip_sock:
@@ -216,4 +242,5 @@ if __name__ == "__main__":
 
     client_a.session.connect_to(myip, remote_sip_port, remote_name)
 
-    Thread(target=client_a._send_audio_stream, daemon=True).start()
+    filename = 'tox.wav'
+    Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
