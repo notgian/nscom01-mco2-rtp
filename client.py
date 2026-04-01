@@ -94,12 +94,18 @@ class Client:
             self.log(f"Failed to create or bind socket: {e}")
             self.rtcp_sock = None
 
+        if not self.sender_info['ssrc']:
+            self.sender_info['ssrc'] = random.randint(100000,999999)
+            self.receiver_info['ssrc'] = random.randint(100000,999999)
+
+
         self.log("Initializing audio player...")
         self.player.start()
 
         self.log(f"Listening on RTP socket @ {local_rtp_ip}:{local_rtp_port}")
         Thread(target=self._rtp_listen, args=[remote_rtp_ip, remote_rtp_port], daemon=True).start()
         self.log(f"Listening on RTCP socket @ {local_rtp_ip}:{local_rtcp_port}")
+        self.rtcp_send_interval = 5
         Thread(target=self._rtcp_listen, args=[remote_rtp_ip, remote_rtcp_port], daemon=True).start()
         self.log("Starting RTCP message scheduler")
         Thread(target=self._rtcp_reporter, args=[remote_rtp_ip, remote_rtcp_port], daemon=True).start()
@@ -164,6 +170,15 @@ class Client:
             "last_highest_ext_seq": 0,
         }
 
+        self.received_stats = {
+            "sender": { # SR sent to receiver
+
+            },
+            "received": {  # RR sent to sender
+
+            }
+        }
+
     def _update_sender_stats(self, rtp_pkt):
         si = self.sender_info 
 
@@ -197,9 +212,9 @@ class Client:
             ri["max_seq"] = seq
 
         current_transit = (arrival_time * self.player.sample_rate)  - rtp_time
-        if ri["last_transit"] is not None:
+        if ri["last_transmit"] is not None:
             diff = abs(current_transit - ri["last_transmit"])
-            ri["interarrival_jitter"] += ( diff - self.jitter ) / 16.0
+            ri["interarrival_jitter"] += ( diff - ri["interarrival_jitter"] ) / 16
         ri["last_transmit"] = current_transit
 
     def _generate_receiver_report(self):
@@ -231,6 +246,8 @@ class Client:
                 payload_bytes = rtp_message.getPayload()
                 audio_data = np.frombuffer(payload_bytes, dtype='>i2')
                 bytes_bigendian = audio_data.astype('i2').tobytes()
+
+                self._update_receiver_stats(rtp_message)
 
                 self.player.push_rtp_payload(bytes_bigendian)
 
@@ -269,13 +286,13 @@ class Client:
                     fraction_lost=ri['fraction_lost'],
                     cum_pkts_lost=ri['cum_pkts_lost'],
                     highest_seq=ri['highest_ext_seq'],
-                    interarrival_jitter=ri['interarrival_jitter'],
+                    interarrival_jitter=int(ri['interarrival_jitter']),
                     lsr=ri['lsr'],
-                    dlsr=ri['dlsr']
+                    dlsr=int(ri['dlsr'])
                 )
                 self.log(f'Sending a Receiver Report to {target_ip}:{target_port}')
                 self.rtcp_sock.sendto(rr.encode(), (target_ip,target_port))
-            time.sleep(1)
+            time.sleep(self.rtcp_send_interval)
 
 
     def _rtcp_listen(self, target_ip, target_port):
@@ -322,9 +339,6 @@ class Client:
         remote_rtp_port = self.session.remote_rtp_port
         
         self.log(f"Streaming {filename} ({samplerate}Hz) to {remote_rtp_ip}:{remote_rtp_port}...")
-
-        if not self.sender_info['ssrc']:
-            self.sender_info['ssrc'] = random.randint(100000,999999)
 
         chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
         interval = SAMPLE_LENGTH_SEC * 0.95  # a little faster than the actual thingy
@@ -403,5 +417,3 @@ if __name__ == "__main__":
 
     filename = 'tox.wav'
     Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
-    time.sleep(0.2)
-    Thread(target=client_b._send_audio_stream, args=[filename], daemon=True).start()
