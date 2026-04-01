@@ -31,7 +31,7 @@ class RtcpSendReport:
         """ Initializes the fields of the RTCP packet. All fields are required and MUST be calculated before encoding them here. No input validation is performed so please do better -_-"""
         # Header
         self.version = RTCP_VERSION
-        self.rc = RC_BLOCKS
+        self.rc = 0
         self.packet_type = PT_SENDER
         self.length = SR_PACKET_LENGTH
         self.ssrc = ssrc

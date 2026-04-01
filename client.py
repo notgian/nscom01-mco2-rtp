@@ -4,6 +4,7 @@ from sip import SipPacket as sip
 from sip import SessionHandler
 from audio import AudioPlayer, SAMPLE_LENGTH_SEC
 from rtp import RtpPacket
+from rtcp import RtcpSendReport, RtcpRecvReport, PT_RECEIVER, PT_SENDER
 from threading import Thread
 from math import floor
 
@@ -28,6 +29,7 @@ class Client:
         self.player = None
 
         self.rtp_sock = None
+        self.rtcp_sock = None
 
         # rtp variables
         self.rtp_ssrc = None
@@ -54,6 +56,7 @@ class Client:
 
         # init the audio player here
         self.player = AudioPlayer(sample_rate=8000)
+        self.sending_audio = False
 
         # other options
         self._buffsize = 2048
@@ -71,6 +74,7 @@ class Client:
 
         remote_rtp_ip = self.session.remote_rtp_ip
         remote_rtp_port = self.session.remote_rtp_port
+        remote_rtcp_port = self.session.remote_rtp_port + 2
         
         self.log("Creating RTP socket...")
         try: 
@@ -81,14 +85,24 @@ class Client:
             self.log(f"Failed to create or bind socket: {e}")
             self.rtp_sock = None
 
+        self.log("Creating RTCP socket...")
+        try: 
+            self.rtcp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.rtcp_sock.settimeout(self._timeout)
+            self.rtcp_sock.bind((local_rtp_ip, local_rtcp_port)) 
+        except socket.error as e:
+            self.log(f"Failed to create or bind socket: {e}")
+            self.rtcp_sock = None
+
         self.log("Initializing audio player...")
-        self.player = AudioPlayer(sample_rate=8000)
         self.player.start()
 
         self.log(f"Listening on RTP socket @ {local_rtp_ip}:{local_rtp_port}")
-        self.log(f"Listening on RTCP socket @ {local_rtp_ip}:{local_rtcp_port}")
-
         Thread(target=self._rtp_listen, args=[remote_rtp_ip, remote_rtp_port], daemon=True).start()
+        self.log(f"Listening on RTCP socket @ {local_rtp_ip}:{local_rtcp_port}")
+        Thread(target=self._rtcp_listen, args=[remote_rtp_ip, remote_rtcp_port], daemon=True).start()
+        self.log("Starting RTCP message scheduler")
+        Thread(target=self._rtcp_reporter, args=[remote_rtp_ip, remote_rtcp_port], daemon=True).start()
 
     def _on_disconnect(self):
         """ On connect, we create an RTP socket based on the options of the session handler """
@@ -110,7 +124,6 @@ class Client:
 
             "packet_count": 0,
             "octet_count": 0,
-            "rtptime": 0,
             "ntptime": 0,
         }
 
@@ -156,7 +169,6 @@ class Client:
 
         si["packet_count"] += 1
         si["octet_count"] += len(rtp_pkt.encode())
-        si["rtptime"] = rtp_pkt.timestamp()
         si["ntptime"] = time.time()
 
     def _update_receiver_stats(self, rtp_pkt):
@@ -184,14 +196,14 @@ class Client:
         elif seq > ri["max_seq"]:
             ri["max_seq"] = seq
 
-        current_transit = (arrival_time * 8000)  - rtp_time
+        current_transit = (arrival_time * self.player.sample_rate)  - rtp_time
         if ri["last_transit"] is not None:
             diff = abs(current_transit - ri["last_transmit"])
             ri["interarrival_jitter"] += ( diff - self.jitter ) / 16.0
         ri["last_transmit"] = current_transit
 
     def _generate_receiver_report(self):
-        """ Must Be called after updaing the receiver stats """
+        """ Must Be called before sending the receiver report """
         ri = self.receiver_info
 
         ri["highest_ext_seq"] = (ri["cycles"] << 16) | ri["max_seq"]
@@ -203,16 +215,15 @@ class Client:
         lost_interval = expected_interval - recv_interval
         ri["fraction_lost"] = floor(lost_interval / expected_interval * 256)
 
-        ri["dlsr"] = (time.time() - ri["last_sr_time"]) * 65536
+        ri["dlsr"] = (time.time() - ri["last_sr_time"]) * 65536 if ri['last_sr_time'] is not None else 0
 
     def _rtp_listen(self, target_ip, target_port):
-        """ Should be called in a thread. Listens for RTP messages from a target address. Rejects all other RTP messages """
-
+        """ Should be called in a thread. Listens for RTP messages from a target address. Rejects all other messages """
         while self.session.state == self.session._CONNECTED:
             try:
                 data, ret_addr = self.rtp_sock.recvfrom(self._buffsize)
                 if ret_addr[0] != target_ip or ret_addr[1] != target_port:
-                    self.log(f"Received RTP message from {ret_addr[0]}{ret_addr[1]} which is not the expected address. Discarding message.")
+                    self.log(f"Received message from {ret_addr[0]}{ret_addr[1]} which is not the expected address. Discarding message.")
                 rtp_message = RtpPacket()
                 rtp_message.decode(data)
                 
@@ -230,12 +241,76 @@ class Client:
 
         self.log("RTP listener has stopped.")
 
+    def _rtcp_reporter(self, target_ip, target_port):
+        """ Should be called in a thread. Constructs and sends RTCP messages. """
+        while self.session.state == self.session._CONNECTED:
+            si = self.sender_info
+            ri = self.receiver_info
+
+            if self.sender_info["packet_count"] > 0: # indicates host is sending stuff
+                rtptime = int(si['init_timestamp'] + ((time.time() - si['init_time']) * self.player.sample_rate))
+                sr = RtcpSendReport()
+                sr.init(
+                    ssrc=si['ssrc'],
+                    ntptime=int(time.time()),
+                    rtptime=rtptime,
+                    packet_count=si['packet_count'],
+                    octet_count=si['octet_count']
+                )
+                self.log(f'Sending a Sender Report to {target_ip}:{target_port}')
+                self.rtcp_sock.sendto(sr.encode(), (target_ip, target_port))
+            
+            if self.receiver_info["received"] > 0: # indicates host is receiving stuff
+                self._generate_receiver_report()
+                rr = RtcpRecvReport()
+                rr.init(
+                    ssrc=ri['ssrc'],
+                    ssrc_remote=ri['ssrc_remote'],
+                    fraction_lost=ri['fraction_lost'],
+                    cum_pkts_lost=ri['cum_pkts_lost'],
+                    highest_seq=ri['highest_ext_seq'],
+                    interarrival_jitter=ri['interarrival_jitter'],
+                    lsr=ri['lsr'],
+                    dlsr=ri['dlsr']
+                )
+                self.log(f'Sending a Receiver Report to {target_ip}:{target_port}')
+                self.rtcp_sock.sendto(rr.encode(), (target_ip,target_port))
+            time.sleep(1)
+
+
+    def _rtcp_listen(self, target_ip, target_port):
+        """ Should be called in a thread. Listens for RTCP messages from a target address. Rejects all other messages """
+        while self.session.state == self.session._CONNECTED:
+            try:
+                data, ret_addr = self.rtcp_sock.recvfrom(self._buffsize)
+
+                if ret_addr[0] != target_ip or ret_addr[1] != target_port:
+                    self.log(f"Received message from {ret_addr[0]}{ret_addr[1]} which is not the expected address. Discarding message.")
+
+                packet_type = data[1]
+
+                rtcp_message = RtcpSendReport() if packet_type == PT_SENDER else \
+                                RtcpRecvReport()
+
+                if packet_type == PT_SENDER:
+                    self.receiver_info['lsr'] = 0 if self.receiver_info['last_sr_time'] is None else (self.receiver_info['last_sr_time'] >> 16) & 0xFFFFFFFF
+                    self.receiver_info['last_sr_time'] = int(time.time())
+
+                rtcp_message.decode(data)
+
+            except socket.timeout:
+                pass
+            except Exception as e:
+                self.log(f"Could not decode RTCP message: {e}")
+
+        self.log("RTCP listener has stopped.")
+
     def _send_audio_stream(self, filename):
-        if self.player.is_playing:
-            self.log(f"Cannot play audio {filename}: audio stream is already playing audio")
+        if self.sending_audio:
+            self.log("Cannot send audio. Audio stream is already sending audio")
             return
-        # start the audio player
-        self.player.start()
+        self.sending_audio = True
+        # TODO: find where to set the sending audio to false
 
         try:
             data, samplerate = sf.read(filename, dtype='int16')
@@ -254,10 +329,14 @@ class Client:
         chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
         interval = SAMPLE_LENGTH_SEC * 0.95  # a little faster than the actual thingy
 
+        # choose random starting rtp timestamp
+        self.sender_info['init_timestamp'] = random.randint(0, 2147483647)
+        self.sender_info['init_time'] = time.time()
+        self.sender_info['timestamp'] = self.sender_info['init_timestamp']
+
         i = 0;
         chunk_indices = range(0, len(data), chunk_size)
         chunk_index = 0
-
         while chunk_index in chunk_indices and self.player.is_playing:
             audio_slice = data[chunk_index:chunk_index + chunk_size]
             chunk = audio_slice.astype('>i2').tobytes()
@@ -324,3 +403,5 @@ if __name__ == "__main__":
 
     filename = 'tox.wav'
     Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
+    time.sleep(0.2)
+    Thread(target=client_b._send_audio_stream, args=[filename], daemon=True).start()
