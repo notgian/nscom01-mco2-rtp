@@ -3,8 +3,9 @@ from sip import SdpPacket as sdp
 from sip import SipPacket as sip
 from sip import SessionHandler
 from audio import AudioPlayer, SAMPLE_LENGTH_SEC
-from threading import Thread
 from rtp import RtpPacket
+from threading import Thread
+from math import floor
 
 import signal
 import curses
@@ -33,32 +34,7 @@ class Client:
         self.rtp_seq_num = None
         self.rtp_timestamp = None
 
-        # rtcp sender exclusive data
-        # self.rtcp_packet_count = None
-        # self.rtcp_octet_count = None
-
-        # rtcp report block data
-        # self.remote_ssrc = None
-        # self.expected_prior = 0    # for loss calc
-        # self.received_prior = 0
-        # self.rtcp_max_seq = 0
-        # self.rtcp_transit = 0
-        # self.rtcp_jitter = 0
-        # self.rtcp_lsr = 0
-        # self.rtcp_dlsr = 0
-        
-        # sender options and stats
-        self.sender_info = {
-            "seq": 0,
-            "timestamp": 0,
-            "ssrc": None
-        }
-
-        self.receiver_info = {
-            "seq": 0,
-            "timestamp": 0,
-            "ssrc": None
-        }
+        self._reset_rtp_info()
 
         self.logger = logger or logging.getLogger(f'client | {username}@{myip}')
 
@@ -91,6 +67,7 @@ class Client:
 
         local_rtp_ip = self.session.local_rtp_ip
         local_rtp_port = self.session.local_rtp_port
+        local_rtcp_port = self.session.local_rtp_port + 2
 
         remote_rtp_ip = self.session.remote_rtp_ip
         remote_rtp_port = self.session.remote_rtp_port
@@ -109,6 +86,7 @@ class Client:
         self.player.start()
 
         self.log(f"Listening on RTP socket @ {local_rtp_ip}:{local_rtp_port}")
+        self.log(f"Listening on RTCP socket @ {local_rtp_ip}:{local_rtcp_port}")
 
         Thread(target=self._rtp_listen, args=[remote_rtp_ip, remote_rtp_port], daemon=True).start()
 
@@ -122,8 +100,110 @@ class Client:
             self.log(f"Could not gracefully close socket: {e}")
             self.rtp_sock = None
 
-        self.sender_info = None
-        self.receiver_info = None
+        self._reset_rtp_info()
+
+    def _reset_rtp_info(self):
+        self.sender_info = {
+            "seq": 0,
+            "timestamp": 0,
+            "ssrc": None,
+
+            "packet_count": 0,
+            "octet_count": 0,
+            "rtptime": 0,
+            "ntptime": 0,
+        }
+
+        self.receiver_info = {
+            "seq": 0,
+            "timestamp": 0,
+            "ssrc": None,
+            "base_seq": None,
+
+            "received": 0,
+            "last_arrival_time": None,
+            "cycles": 0,
+            "max_seq": 0,
+
+            "ssrc_remote": None,
+
+            # these are ONLY calculated when
+            # creating the RTCP packet
+
+            "highest_ext_seq": 0,
+
+            "expected": 0,
+            "cum_pkts_lost": 0,
+
+            "fraction_lost": 0,
+            "interarrival_jitter": 0,
+
+            "lsr": 0,
+            "dlsr": 0,
+
+            "last_sr_time": None,
+            
+            "last_rtp_time": None,
+            "last_arrival_time": None,
+            "last_transmit": None,
+
+            "last_received": 0,
+            "last_highest_ext_seq": 0,
+        }
+
+    def _update_sender_stats(self, rtp_pkt):
+        si = self.sender_info 
+
+        si["packet_count"] += 1
+        si["octet_count"] += len(rtp_pkt.encode())
+        si["rtptime"] = rtp_pkt.timestamp()
+        si["ntptime"] = time.time()
+
+    def _update_receiver_stats(self, rtp_pkt):
+        ri = self.receiver_info
+        arrival_time = time.time()
+        rtp_time = rtp_pkt.timestamp()
+
+        if ri["base_seq"] is None:
+            seq = rtp_pkt.seqNum()
+            ri["base_seq"] = seq
+            ri["max_seq"] = seq
+            ri["last_received"] = 0
+            ri["last_highest_ext_seq"] = seq - 1
+            ri["last_rtp_time"] = rtp_pkt.timestamp()
+
+        if ri["ssrc_remote"] is None:
+            ri["ssrc_remote"] = rtp_pkt.ssrc()
+
+        ri["received"] += 1
+
+        seq = rtp_pkt.seqNum()
+        if (ri["max_seq"] - seq) > 32768:
+            ri["cycles"] += 1
+            ri["max_seq"] = seq
+        elif seq > ri["max_seq"]:
+            ri["max_seq"] = seq
+
+        current_transit = (arrival_time * 8000)  - rtp_time
+        if ri["last_transit"] is not None:
+            diff = abs(current_transit - ri["last_transmit"])
+            ri["interarrival_jitter"] += ( diff - self.jitter ) / 16.0
+        ri["last_transmit"] = current_transit
+
+    def _generate_receiver_report(self):
+        """ Must Be called after updaing the receiver stats """
+        ri = self.receiver_info
+
+        ri["highest_ext_seq"] = (ri["cycles"] << 16) | ri["max_seq"]
+
+        ri["cum_pkts_lost"] = (ri["highest_ext_seq"] - ri["base_seq"] + 1) - ri["received"]
+
+        expected_interval = ri["highest_ext_seq"] - ri["last_highest_ext_seq"]
+        recv_interval = ri["received"] - ri["last_received"]
+        lost_interval = expected_interval - recv_interval
+        ri["fraction_lost"] = floor(lost_interval / expected_interval * 256)
+
+        ri["dlsr"] = (time.time() - ri["last_sr_time"]) * 65536
 
     def _rtp_listen(self, target_ip, target_port):
         """ Should be called in a thread. Listens for RTP messages from a target address. Rejects all other RTP messages """
@@ -147,7 +227,6 @@ class Client:
                 pass
             except Exception as e:
                 self.log(f"Could not decode RTP message: {e}")
-
 
         self.log("RTP listener has stopped.")
 
@@ -195,6 +274,7 @@ class Client:
                          payload=chunk,
                          ts = self.sender_info['timestamp'])
             self.rtp_sock.sendto(rtp_pkt.encode(), (remote_rtp_ip, remote_rtp_port))
+            self._update_sender_stats(rtp_pkt)
 
             time.sleep(interval)
 

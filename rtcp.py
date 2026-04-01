@@ -5,7 +5,7 @@ RTCP_VERSION = 2
 PT_SENDER = 200
 PT_RECEIVER = 201
 RC_BLOCKS = 1  # set constant as our implementation only has one other end connected
-SR_PACKET_LENGTH = 12  # see diagram of sender packet, 13 words (32 bit) minus 1
+SR_PACKET_LENGTH = 6  # see diagram of sender packet, 7 words (32 bit) minus 1
 RR_PACKET_LENGTH = 7   # see diagram of sender packet, 8 words (32 bit) minus 1
 
 class RtcpSendReport:
@@ -14,7 +14,7 @@ class RtcpSendReport:
     def __init__(self):
         # Header
         self.version = RTCP_VERSION
-        self.rc = RC_BLOCKS
+        self.rc = 0
         self.packet_type = PT_SENDER
         self.length = None  # dynamically set
         self.ssrc = None
@@ -26,16 +26,8 @@ class RtcpSendReport:
         self.packet_count = None   # sender packet count
         self.octet_count = None    # sender octet count
 
-        # report block
-        self.ssrc_remote = None
-        self.fraction_lost = None
-        self.cum_pkts_lost = None
-        self.highest_seq = None
-        self.interarrival_jitter = None
-        self.lsr = None
-        self.dlsr = None
 
-    def init(self, ssrc, ntptime, rtptime, packet_count, octet_count, ssrc_remote, fraction_lost, cum_pkts_lost, highest_seq, interarrival_jitter, lsr, dlsr):
+    def init(self, ssrc, ntptime, rtptime, packet_count, octet_count):
         """ Initializes the fields of the RTCP packet. All fields are required and MUST be calculated before encoding them here. No input validation is performed so please do better -_-"""
         # Header
         self.version = RTCP_VERSION
@@ -51,15 +43,6 @@ class RtcpSendReport:
         self.packet_count = packet_count   # sender packet count
         self.octet_count = octet_count     # sender octet count
 
-        # report block
-        self.ssrc_remote = ssrc_remote
-        self.fraction_lost = fraction_lost 
-        self.cum_pkts_lost = cum_pkts_lost
-        self.highest_seq = highest_seq
-        self.interarrival_jitter = interarrival_jitter
-        self.lsr = lsr
-        self.dlsr = dlsr
-
     def encode(self):
         """ Returns a byte-encoded stream of the data. """
         # header
@@ -67,10 +50,7 @@ class RtcpSendReport:
         header = struct.pack('!BBHI', v_p_rc, self.packet_type, self.length, self.ssrc)
         sender_info = struct.pack('!QIII', self.ntptime, self.rtptime, self.packet_count, self.octet_count)
 
-        loss_word = (self.fraction_lost << 24) | (self.cum_pkts_lost & 0x00FFFFFF)
-        sender_block = struct.pack ('!IIIIII', self.ssrc_remote, loss_word, self.highest_seq, self.interarrival_jitter, self.lsr, self.dlsr)
-
-        rtcp_data = header + sender_info + sender_block
+        rtcp_data = header + sender_info
         return rtcp_data
 
     def decode(self, byteStream):
@@ -90,17 +70,6 @@ class RtcpSendReport:
         self.rtptime = sender_info[1]
         self.packet_count = sender_info[2]
         self.octet_count = sender_info[3]
-
-        # sender_block is the rest of the packet
-        sender_block = struct.unpack('!IIIIII', byteStream[28:])
-        self.ssrc_remote = sender_block[0]
-        loss_word = sender_block[1]
-        self.fraction_lost = loss_word >> 24 & 0xFF # select only 1 byte
-        self.cum_pkts_lost = loss_word & 0x00FFFFFF # select only 3 bytes
-        self.highest_seq = sender_block[2]
-        self.interarrival_jitter = sender_block[3]
-        self.lsr = sender_block[4]
-        self.dlsr = sender_block[5]
 
 
 class RtcpRecvReport:

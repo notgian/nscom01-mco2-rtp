@@ -72,6 +72,11 @@ class RtpPacket:
         timestamp = self.header[4] << 24 | self.header[5] << 16 | self.header[6] << 8 | self.header[7]
         return int(timestamp)
 
+    def ssrc(self):
+        """ Return the SSRC """
+        ssrc = self.header[8:12]
+        return int.from_bytes(ssrc, 'big')
+
     def payloadType(self):
         """Return payload type."""
         pt = self.header[1] & 127
