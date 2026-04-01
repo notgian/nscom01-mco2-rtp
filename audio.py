@@ -7,25 +7,14 @@ from threading import Thread
 
 class AudioPlayer:
     """ Dead simple class to play audio and manage a simple audio stream """
-    def __init__(self, codec='PCMU', sample_rate=8000, device=6):
+    def __init__(self, codec='PCMU', sample_rate=8000):
         if codec not in ['PCMU', 'PCMA']:
             raise ValueError('Invalid codec specified. Only PCMU and PCMA are supported')
 
         self.chunk_size = int(0.02 * sample_rate)  # 20ms at 8000Hz
         self.sample_rate = sample_rate
         self.codec = codec
-        
         self.audio_queue = queue.Queue()
-        self.is_playing = False
-        self._pyaudio = pyaudio.PyAudio()
-
-        self.stream = self._pyaudio.open(
-                format=pyaudio.paInt16,
-                channels=1,
-                rate=self.sample_rate,
-                output=True,
-                frames_per_buffer=self.chunk_size,
-        )
 
     def push_rtp_payload(self, payload):
         self.audio_queue.put(payload)
@@ -42,6 +31,21 @@ class AudioPlayer:
                 print(f'thread died or smth {e}')
 
     def start(self):
+        # can be used so if audio stream is reopened
+        self.audio_queue = queue.Queue()
+        self.is_playing = False
+        self._pyaudio = pyaudio.PyAudio()
+
+        self.stream = self._pyaudio.open(
+                format=pyaudio.paInt16,
+                channels=1,
+                rate=self.sample_rate,
+                output=True,
+                input=False,
+                frames_per_buffer=self.chunk_size,
+        )
+        
+        # play the audio
         self.is_playing = True
         Thread(target=self._play_loop, daemon=True).start()
 

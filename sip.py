@@ -296,7 +296,7 @@ class SessionHandler:
 
     _LOG_MARKER = "SESSION HANDLER"
 
-    def __init__(self, src_ip, src_port, username='Annonymous', on_connect_cb=None, on_disconnect_cb=None):
+    def __init__(self, src_ip, src_port, username='Annonymous', on_connect_cb=None, on_disconnect_cb=None, sess_logger=None):
         self.local_ip = src_ip
         self.local_port = src_port
         self.local_username = username
@@ -322,7 +322,7 @@ class SessionHandler:
         self.sock_timeout = 3    # note: yes this is seconds, you forgetful bum
         self.recv_buffer = 2048
 
-        sip_logger = logging.getLogger(f'sip-logger-{self.local_username}@{self.local_ip}:{self.local_port}')
+        sip_logger = sess_logger or logging.getLogger(f'session | {self.local_username}@{self.local_ip}:{self.local_port}')
         if not sip_logger.handlers:
             sip_logger.setLevel(logging.DEBUG)
             handler = logging.StreamHandler(sys.stdout)
@@ -605,8 +605,8 @@ class SessionHandler:
 
         # save received rtp info. Since SHOULD only be 
         # one media stream we can just get index 0
-        self.remote_rtp_ip = ret_addr
-        self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["port"]
+        self.remote_rtp_ip = ret_addr[0]
+        self.remote_rtp_port = int(sip_res.sdp_pkt.media_streams[0]["port"])
         self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["fmt"]
 
         # save local rtp info
@@ -671,8 +671,8 @@ class SessionHandler:
                 return
             
             # save remote rtp info
-            self.remote_rtp_ip = ret_addr
-            self.remote_rtp_port = sip_res.sdp_pkt.media_streams[0]["port"]
+            self.remote_rtp_ip = ret_addr[0]
+            self.remote_rtp_port = int(sip_res.sdp_pkt.media_streams[0]["port"])
             self.rtp_codecs = sip_res.sdp_pkt.media_streams[0]["fmt"]
 
             # record remote ip, port, etc.

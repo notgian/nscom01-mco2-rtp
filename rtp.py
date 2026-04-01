@@ -45,7 +45,6 @@ class RtpPacket:
         header[10] = (ssrc >> 8) & 0xFF
         header[11] = ssrc & 0xFF
         self.header = header
-        print('header post: ', header)
         # Get the payload from the argument
         self.payload = payload
 
