@@ -1,5 +1,6 @@
 from time import time
 HEADER_SIZE = 12
+VERSION = 2
 
 class RtpPacket:    
     header = bytearray(HEADER_SIZE)
@@ -8,9 +9,9 @@ class RtpPacket:
         self.header = None
         self.payload = None
 
-    def init(self, version, padding, extension, cc, seqnum, marker, pt, ssrc, payload):
+    def init(self, version, padding, extension, cc, seqnum, marker, pt, ssrc, payload, ts=None):
         """Encode the RTP packet with header fields and payload."""
-        timestamp = int(time())
+        timestamp = ts or int(time()) 
         header = bytearray(HEADER_SIZE)
 
         #  RTP HEADER FORMAT

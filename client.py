@@ -12,6 +12,8 @@ import time
 import socket
 import logging
 import sys
+import random
+import numpy as np
 import soundfile as sf
 import tkinter as tk
 
@@ -32,30 +34,32 @@ class Client:
         self.rtp_timestamp = None
 
         # rtcp sender exclusive data
-        self.rtcp_packet_count = None
-        self.rtcp_octet_count = None
+        # self.rtcp_packet_count = None
+        # self.rtcp_octet_count = None
 
         # rtcp report block data
-        self.remote_ssrc = None
-
-        self.expected_prior = 0    # for loss calc
-        self.received_prior = 0
-
-        self.rtcp_max_seq = 0
-
-        self.rtcp_transit = 0
-        self.rtcp_jitter = 0
-        self.rtcp_lsr = 0
-        self.rtcp_dlsr = 0
-
-        self.sender_stats = {
-
-        }
-
-        self.reveiver_stats = {
-
-        }
+        # self.remote_ssrc = None
+        # self.expected_prior = 0    # for loss calc
+        # self.received_prior = 0
+        # self.rtcp_max_seq = 0
+        # self.rtcp_transit = 0
+        # self.rtcp_jitter = 0
+        # self.rtcp_lsr = 0
+        # self.rtcp_dlsr = 0
         
+        # sender options and stats
+        self.sender_info = {
+            "seq": 0,
+            "timestamp": 0,
+            "ssrc": None
+        }
+
+        self.receiver_info = {
+            "seq": 0,
+            "timestamp": 0,
+            "ssrc": None
+        }
+
         self.logger = logger or logging.getLogger(f'client | {username}@{myip}')
 
         if not self.logger.handlers:
@@ -108,7 +112,6 @@ class Client:
         self.log(f"Listening on RTP socket @ {local_rtp_ip}:{local_rtp_port}")
 
         Thread(target=self._rtp_listen, args=[remote_rtp_ip, remote_rtp_port], daemon=True).start()
-        # self.rtp_sock.listen()
 
     def _on_disconnect(self):
         """ On connect, we create an RTP socket based on the options of the session handler """
@@ -120,6 +123,9 @@ class Client:
             self.log(f"Could not gracefully close socket: {e}")
             self.rtp_sock = None
 
+        self.sender_info = None
+        self.receiver_info = None
+
     def _rtp_listen(self, target_ip, target_port):
         """ Should be called in a thread. Listens for RTP messages from a target address. Rejects all other RTP messages """
 
@@ -128,10 +134,16 @@ class Client:
                 data, ret_addr = self.rtp_sock.recvfrom(self._buffsize)
                 if ret_addr[0] != target_ip or ret_addr[1] != target_port:
                     self.log(f"Received RTP message from {ret_addr[0]}{ret_addr[1]} which is not the expected address. Discarding message.")
-                self.log('RECEIVED SOMETHING!')
                 rtp_message = RtpPacket()
                 rtp_message.decode(data)
-                self.player.push_rtp_payload(rtp_message.getPayload())
+                
+                # ensure bytes are in big-endian
+                payload_bytes = rtp_message.getPayload()
+                audio_data = np.frombuffer(payload_bytes, dtype='>i2')
+                bytes_bigendian = audio_data.astype('i2').tobytes()
+
+                self.player.push_rtp_payload(bytes_bigendian)
+
             except socket.timeout:
                 pass
             except Exception as e:
@@ -147,25 +159,33 @@ class Client:
         remote_rtp_ip = self.session.remote_rtp_ip
         remote_rtp_port = self.session.remote_rtp_port
         
-        print(f"Streaming {filename} to ({samplerate}Hz)...")
+        self.log(f"Streaming {filename} to ({samplerate}Hz)...")
+
+        if not self.sender_info['ssrc']:
+            self.sender_info['ssrc'] = random.randint(100000,999999)
 
         chunk_size = int(samplerate * 0.02) # 20ms: 8000 * 0.02
+
         for i in range(0, len(data), chunk_size):
-            chunk = data[i:i + chunk_size].tobytes()
+            audio_slice = data[i:i + chunk_size]
+            chunk = audio_slice.astype('>i2').tobytes()
 
             rtp_pkt = RtpPacket()
             rtp_pkt.init(version=2,
                          padding=0,
-                         extension=1,
-                         cc=2,
-                         seqnum=1,
-                         marker=1,
-                         pt=1,
-                         ssrc=1,
-                         payload=chunk)
+                         extension=0,
+                         cc=0,
+                         seqnum=self.sender_info['seq'],
+                         marker=0,
+                         pt=int(self.session.rtp_codecs[0]),
+                         ssrc=self.sender_info['ssrc'],
+                         payload=chunk,
+                         ts = self.sender_info['timestamp'])
 
             self.rtp_sock.sendto(rtp_pkt.encode(), (remote_rtp_ip, remote_rtp_port))
-            self.log('SENT SOMETHING')
+            self.sender_info['seq'] = (self.sender_info['seq'] + 1) % (2**16)
+            self.sender_info['timestamp'] = (self.sender_info['timestamp'] + chunk_size) % (2**32)
+
             time.sleep(0.018)
 
     def close(self):
@@ -197,5 +217,3 @@ if __name__ == "__main__":
     client_a.session.connect_to(myip, remote_sip_port, remote_name)
 
     Thread(target=client_a._send_audio_stream, daemon=True).start()
-    time.sleep(1)
-    Thread(target=client_b._send_audio_stream, daemon=True).start()

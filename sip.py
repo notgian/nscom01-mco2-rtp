@@ -345,7 +345,7 @@ class SessionHandler:
             return
         
         # construct an SDP packet
-        rtp_port = self.find_port_pair(40000,50000)
+        rtp_port = self.find_port_pair(4000,5000)
         sdp_pkt = SdpPacket()
         sdp_pkt.init(username=self.local_username, 
                      ip4addr=self.local_ip, 
@@ -574,7 +574,7 @@ class SessionHandler:
 
     def _handle_invite(self, sip_res, ret_addr):
         # construct an SDP packet
-        rtp_port = self.find_port_pair(50000, 60000)
+        rtp_port = self.find_port_pair(5000, 6000)
         sdp_pkt = SdpPacket()
         sdp_pkt.init(username=self.local_username, 
                      ip4addr=self.local_ip, 
