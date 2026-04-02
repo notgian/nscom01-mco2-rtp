@@ -1,4 +1,5 @@
-import client
+import socket
+from client import Client
 from tkinter import Tk, mainloop, Button, Label, LabelFrame, font, Entry, filedialog
 from tkinter.messagebox import showerror, showinfo, showwarning
 
@@ -24,6 +25,7 @@ class RtpApp:
         self._build_conn_info()
         self._build_send_audio()
 
+        self.client = None
 
     def _build_local_setup(self):
         self.local_header = LabelFrame(self.root, text="Local Client Setup", font=self.header_font)
@@ -47,7 +49,7 @@ class RtpApp:
         self.local_user_label.grid(sticky='w', padx=20, pady=5, column=0, row=2, columnspan=2)
         self.local_user_entry.grid(sticky='w', padx=20, pady=5, column=2, row=2, columnspan=8)
 
-        self.local_button = Button(self.local_header, text="Setup")
+        self.local_button = Button(self.local_header, text="Setup", command=self._create_client)
         self.local_button.grid(padx=20, pady=5, column=0, row=3, columnspan=10, sticky='we')
 
     def _build_remote_setup(self):
@@ -163,6 +165,46 @@ class RtpApp:
 
         self.send_button.grid(row=1, column=0, columnspan=2, padx=10, pady=10, sticky='we')
         self.stop_button.grid(row=1, column=2, columnspan=1, padx=10, pady=10, sticky='we')
+
+    def _create_client(self):
+        if self.client is not None:
+            showwarning("WARNING", "Client has already been initialized.")
+
+        try:
+            local_ip = self.local_ip_entry.get().strip()
+            local_port = self.local_port_entry.get().strip()
+            local_user = self.local_user_entry.get().strip()
+
+            # Validate IP Address
+            try:
+                socket.inet_aton(local_ip)
+            except socket.error:
+                showerror("Input Error", f"'{local_ip}' is not a valid IPv4 address.")
+                return
+
+            # Validate port
+            if not local_port.isdigit():
+                showerror("Input Error", "Port must be a number.")
+                return
+            local_port = int(local_port)
+            if not (1024 <= local_port <= 65535):
+                showerror("Input Error", "Port must be between 1024 and 65535.")
+                return
+
+            if not local_user:
+                showwarning("Input Warning", "Please enter a username.")
+                return
+
+            new_client = Client(myip=local_ip,
+                                sip_port=local_port, 
+                                username=local_user)
+
+            new_client.session.open()
+        except Exception as e:
+            showerror("Error", f"Client could not be created! {e}")
+            return
+
+        showinfo("INFO", f"Client initialized successfully! {local_user}@{local_ip}:{local_port}")
 
 if __name__ == "__main__":
     RtpApp()
