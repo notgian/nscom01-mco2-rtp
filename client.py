@@ -1,15 +1,11 @@
-from sip import SdpPacket as sdp
-from sip import SdpPacket as sdp
-from sip import SipPacket as sip
 from sip import SessionHandler
 from audio import AudioPlayer, SAMPLE_LENGTH_SEC
 from rtp import RtpPacket
-from rtcp import RtcpSendReport, RtcpRecvReport, PT_RECEIVER, PT_SENDER
+from rtcp import RtcpSendReport, RtcpRecvReport, PT_SENDER
 from threading import Thread
 from math import floor
 
 import signal
-import curses
 import time
 import socket
 import logging
@@ -17,7 +13,6 @@ import sys
 import random
 import numpy as np
 import soundfile as sf
-import tkinter as tk
 
 class Client:
     def __init__(self, myip, sip_port, username='Annonymous', logger=None):
@@ -292,6 +287,7 @@ class Client:
                 )
                 self.log(f'Sending a Receiver Report to {target_ip}:{target_port}')
                 self.rtcp_sock.sendto(rr.encode(), (target_ip,target_port))
+
             time.sleep(self.rtcp_send_interval)
 
 
@@ -351,7 +347,7 @@ class Client:
         i = 0;
         chunk_indices = range(0, len(data), chunk_size)
         chunk_index = 0
-        while chunk_index in chunk_indices and self.player.is_playing:
+        while chunk_index in chunk_indices and self.sending_audio:
             audio_slice = data[chunk_index:chunk_index + chunk_size]
             chunk = audio_slice.astype('>i2').tobytes()
 
@@ -380,11 +376,17 @@ class Client:
 
         self.log("Audio streaming has ended.")
 
+    def _stop_sending_audio(self):
+        if not self.sending_audio:
+            self.logger("Cannot stop audio sending. Player is not sending any audio.")
+            return
+        self.sending_audio = False
+
     def _stop_audio_stream(self):
         if not self.player.is_playing:
             self.logger("Cannot stop audio stream. Player is not playing any audio.")
             return
-
+        self.sending_audio = False
         self.player.stop()
 
     def close(self):
@@ -416,4 +418,9 @@ if __name__ == "__main__":
     client_a.session.connect_to(myip, remote_sip_port, remote_name)
 
     filename = 'tox.wav'
+    Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
+
+    time.sleep(5)
+    client_a._stop_sending_audio()
+    time.sleep(5)
     Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
