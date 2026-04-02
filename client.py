@@ -106,14 +106,21 @@ class Client:
         Thread(target=self._rtcp_reporter, args=[remote_rtp_ip, remote_rtcp_port], daemon=True).start()
 
     def _on_disconnect(self):
-        """ On connect, we create an RTP socket based on the options of the session handler """
-        if not self.rtp_sock:
-            return
-        try:
-            self.rtp_sock.close()
-        except socket.error as e:
-            self.log(f"Could not gracefully close socket: {e}")
-            self.rtp_sock = None
+        """ Reset stuff """
+        if self.rtp_sock:
+            try:
+                self.rtp_sock.close()
+                self.rtp_sock = None
+            except socket.error as e:
+                self.log(f"Could not gracefully close RTP socket: {e}")
+                self.rtp_sock = None
+        if self.rtcp_sock:
+            try:
+                self.rtcp_sock.close()
+                self.rtcp_sock = None
+            except socket.error as e:
+                self.log(f"Could not gracefully close RTCP socket: {e}")
+                self.rtcp_sock = None
 
         self._reset_rtp_info()
 
@@ -237,7 +244,7 @@ class Client:
 
     def _rtp_listen(self, target_ip, target_port):
         """ Should be called in a thread. Listens for RTP messages from a target address. Rejects all other messages """
-        while self.session.state == self.session._CONNECTED:
+        while self.session.state == self.session._CONNECTED and self.rtp_sock:
             try:
                 data, ret_addr = self.rtp_sock.recvfrom(self._buffsize)
                 if ret_addr[0] != target_ip or ret_addr[1] != target_port:
@@ -256,6 +263,8 @@ class Client:
 
             except socket.timeout:
                 pass
+            except OSError:
+                self.log("RTP Socket has been closed.")
             except Exception as e:
                 self.log(f"Could not decode RTP message: {e}")
 
@@ -263,7 +272,7 @@ class Client:
 
     def _rtcp_reporter(self, target_ip, target_port):
         """ Should be called in a thread. Constructs and sends RTCP messages. """
-        while self.session.state == self.session._CONNECTED:
+        while self.session.state == self.session._CONNECTED and self.rtcp_sock:
             si = self.sender_info
             ri = self.receiver_info
 
@@ -332,6 +341,8 @@ class Client:
 
             except socket.timeout:
                 pass
+            except OSError:
+                self.log("RTCP Socket has been closed.")
             except Exception as e:
                 self.log(f"Could not decode RTCP message: {e}")
 

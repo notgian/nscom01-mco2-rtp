@@ -113,7 +113,7 @@ class RtpApp:
         self.sending_label.grid(row=3, column=0, padx=10, pady=5, sticky='w')
         self.sending_value.grid(row=3, column=1, padx=10, pady=5, sticky='w')
 
-        self.disconnect_button = Button(self.status_frame, text="Disconnect", font=self.body_bold)
+        self.disconnect_button = Button(self.status_frame, text="Disconnect", font=self.body_bold, command=self._disconnect)
         self.disconnect_button.grid(row=4, column=0, columnspan=2, padx=10, pady=5, sticky='we')
 
         self.connection_info.columnconfigure(0, weight=1)
@@ -297,6 +297,15 @@ class RtpApp:
 
         self.client._stop_sending_audio()
 
+    def _disconnect(self):
+        if self.client is None:
+            showerror("ERROR", "No client initialized.")
+            return
+        if self.client.session.state != sess._CONNECTED:
+            showerror("ERROR", "No active connection.")
+            return
+        self.client.session.send_disconnect()
+
 
     def update_ui(self):
         # update text for listening on
@@ -305,6 +314,8 @@ class RtpApp:
             local_port = self.client.session.local_port
             local_user = self.client.session.local_username
             self.connection_local_uri.config(text=f'{local_user}@{local_ip}:{local_port}')
+        else:
+            self.connection_local_uri.config(text='')
 
         # TODO: everything below is untested
         # update text for connected to
@@ -313,6 +324,8 @@ class RtpApp:
             remote_port = self.client.session.remote_port
             remote_user = self.client.session.remote_username
             self.connected_to_uri.config(text=f'{remote_user}@{remote_ip}:{remote_port}')
+        else:
+            self.connected_to_uri.config(text='')
         
         # update text for playing audio
         if self.client and self.client.player:

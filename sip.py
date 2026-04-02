@@ -454,8 +454,6 @@ class SessionHandler:
         self.remote_port = None
         self.remote_username = None
         self.remote_tag = None
-
-        self.sock = None
         
         # indicates the last sent message. Set to none once responded to or when no longer awaiting the message.
         self.last_msg = None
@@ -471,10 +469,11 @@ class SessionHandler:
         self.remote_rtp_port = None
         self.rtp_codecs = None
 
+        # rtp things
+
     def log(self, message):
         """ A convenience function for printing/logging for this class """
         self.sip_logger.debug(message)
-        # print(f"[{self._LOG_MARKER}]", message)
     
     # =========================
     #
