@@ -1,5 +1,5 @@
 from sip import SessionHandler
-from audio import AudioPlayer, SAMPLE_LENGTH_SEC
+from audio import AudioPlayer, MicRecorder, SAMPLE_LENGTH_SEC
 from rtp import RtpPacket
 from rtcp import RtcpSendReport, RtcpRecvReport, PT_SENDER, PT_RECEIVER
 from threading import Thread
@@ -21,7 +21,6 @@ class Client:
                                       username=username,
                                       on_connect_cb=self._on_connect,
                                       on_disconnect_cb=self._on_disconnect)
-        self.player = None
 
         self.rtp_sock = None
         self.rtcp_sock = None
@@ -51,6 +50,7 @@ class Client:
 
         # init the audio player here
         self.player = AudioPlayer(sample_rate=8000)
+        self.recorder = MicRecorder(sample_rate=8000)
         self.sending_audio = False
 
         # other options
@@ -348,32 +348,7 @@ class Client:
 
         self.log("RTCP listener has stopped.")
 
-    def _send_audio_stream(self, filename):
-        if self.sending_audio:
-            self.log("Cannot send audio. Audio stream is already sending audio")
-            return
-        self.sending_audio = True
-        # TODO: find where to set the sending audio to false
-
-        try:
-            data, samplerate = sf.read(filename, dtype='int16')
-        except sf.LibsndfileError as e:
-            self.log(f'Failed to open file! {e}')
-            return
-
-        remote_rtp_ip = self.session.remote_rtp_ip
-        remote_rtp_port = self.session.remote_rtp_port
-        
-        self.log(f"Streaming {filename} ({samplerate}Hz) to {remote_rtp_ip}:{remote_rtp_port}...")
-
-        chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
-        interval = SAMPLE_LENGTH_SEC * 0.95  # a little faster than the actual thingy
-
-        # choose random starting rtp timestamp
-        self.sender_info['init_timestamp'] = random.randint(0, 2147483647)
-        self.sender_info['init_time'] = time.time()
-        self.sender_info['timestamp'] = self.sender_info['init_timestamp']
-
+    def _send_audio_stream_handler(self, data, chunk_size, remote_rtp_ip, remote_rtp_port, interval):
         i = 0;
         chunk_indices = range(0, len(data), chunk_size)
         chunk_index = 0
@@ -406,11 +381,84 @@ class Client:
 
         self.log("Audio streaming has ended.")
 
+    def _send_audio_stream(self, filename):
+        if self.sending_audio:
+            self.log("Cannot send audio. Audio stream is already sending audio")
+            return
+        self.sending_audio = True
+        # TODO: find where to set the sending audio to false
+
+        try:
+            data, samplerate = sf.read(filename, dtype='int16')
+        except sf.LibsndfileError as e:
+            self.log(f'Failed to open file! {e}')
+            return
+
+        remote_rtp_ip = self.session.remote_rtp_ip
+        remote_rtp_port = self.session.remote_rtp_port
+        
+        self.log(f"Streaming {filename} ({samplerate}Hz) to {remote_rtp_ip}:{remote_rtp_port}...")
+
+        chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
+        interval = SAMPLE_LENGTH_SEC * 0.95  # a little faster than the actual thingy
+
+        # choose random starting rtp timestamp
+        self.sender_info['init_timestamp'] = random.randint(0, 2147483647)
+        self.sender_info['init_time'] = time.time()
+        self.sender_info['timestamp'] = self.sender_info['init_timestamp']
+
+        Thread(
+            target=self._send_audio_stream_handler,
+            daemon=True,
+            args=[data, chunk_size, remote_rtp_ip, remote_rtp_port, interval]
+        ).start()
+
+
+    def _send_mic_stream(self):
+        if self.sending_audio:
+            self.log("Cannot send audio. Audio stream is already sending audio")
+            return
+        self.sending_audio = True
+
+        self.sender_info['init_timestamp'] = random.randint(0, 2147483647)
+        self.sender_info['init_time'] = time.time()
+        self.sender_info['timestamp'] = self.sender_info['init_timestamp']
+
+
+        samplerate = 44100
+        remote_rtp_ip = self.session.remote_rtp_ip
+        remote_rtp_port = self.session.remote_rtp_port
+        chunk_size = int(samplerate * SAMPLE_LENGTH_SEC) 
+
+        def send_rtp(payload):
+            audio_data = np.frombuffer(payload, dtype='>i2')
+            chunk = audio_data.astype('i2').tobytes()
+
+            rtp_pkt = RtpPacket()
+            rtp_pkt.init(version=2,
+                         padding=0,
+                         extension=0,
+                         cc=0,
+                         seqnum=self.sender_info['seq'],
+                         marker=0,
+                         pt=int(self.session.rtp_codecs[0]),
+                         ssrc=self.sender_info['ssrc'],
+                         payload=chunk,
+                         ts = self.sender_info['timestamp'])
+            self.rtp_sock.sendto(rtp_pkt.encode(), (remote_rtp_ip, remote_rtp_port))
+            self._update_sender_stats(rtp_pkt)
+            # increment this stuff for next iteration
+            self.sender_info['seq'] = (self.sender_info['seq'] + 1) % (2**16)
+            self.sender_info['timestamp'] = (self.sender_info['timestamp'] + chunk_size) % (2**32)
+
+        self.recorder.start(send_rtp)
+
     def _stop_sending_audio(self):
         if not self.sending_audio:
             self.logger("Cannot stop audio sending. Player is not sending any audio.")
             return
         self.sending_audio = False
+        self.recorder.is_recording = False
 
     def _stop_audio_stream(self):
         if not self.player.is_playing:
@@ -440,17 +488,25 @@ if __name__ == "__main__":
     remote_name = 'client_b'
 
     client_a = Client(myip, local_sip_port, username=local_name)
+    time.sleep(0.5)
     client_b = Client(myip, remote_sip_port, username=remote_name)
+    time.sleep(0.5)
 
     client_a.session.open()
+    time.sleep(0.5)
     client_b.session.open()
+    time.sleep(0.5)
 
     client_a.session.connect_to(myip, remote_sip_port, remote_name)
+    time.sleep(0.5)
 
-    filename = 'tox.wav'
-    Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
+    client_a._send_audio_stream('tox.wav')
+    time.sleep(10)
 
-    time.sleep(5)
-    client_a._stop_sending_audio()
-    time.sleep(5)
-    Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
+    # filename = 'tox.wav'
+    # Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()
+
+    # time.sleep(5)
+    # client_a._stop_sending_audio()
+    # time.sleep(5)
+    # Thread(target=client_a._send_audio_stream, args=[filename], daemon=True).start()

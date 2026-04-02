@@ -28,6 +28,7 @@ class RtpApp:
         self._build_remote_setup()
         self._build_conn_info()
         self._build_send_audio()
+        self._build_send_mic_audio()
 
         self.client = None
 
@@ -185,6 +186,34 @@ class RtpApp:
         self.send_button.grid(row=1, column=0, columnspan=2, padx=10, pady=10, sticky='we')
         self.stop_button.grid(row=1, column=2, columnspan=1, padx=10, pady=10, sticky='we')
 
+    def _build_send_mic_audio(self):
+        # top level frame
+        self.mic_frame = LabelFrame(self.root, text="Send Mic Audio", font=self.header_font)
+        self.mic_frame.grid(padx=20, pady=10, column=0, row=3, columnspan=2, sticky='we')
+
+        self.mic_frame.columnconfigure(0, weight=1)
+        self.mic_frame.columnconfigure(1, weight=1)
+
+        self.send_mic_button = Button(
+            self.mic_frame, 
+            text="Start", 
+            font=self.body_bold, 
+            bg="#e1e1e1",
+            command=self._send_mic_audio
+        )
+
+
+        self.stop_mic_button = Button(
+            self.mic_frame, 
+            text="Stop", 
+            font=self.body_bold, 
+            bg="#e1e1e1",
+            command=self._stop_mic_audio
+        )
+
+        self.send_mic_button.grid(row=1, column=0, padx=10, pady=10, sticky='we')
+        self.stop_mic_button.grid(row=1, column=1, padx=10, pady=10, sticky='we')
+
     def _create_client(self):
         if self.client is not None:
             showwarning("WARNING", "Client has already been initialized.")
@@ -285,7 +314,7 @@ class RtpApp:
             showerror("ERROR", "File does not exist!")
             return
 
-        Thread(target=self.client._send_audio_stream, args=[filepath], daemon=True).start()
+        self.client._send_audio_stream(filepath)
 
     def _stop_send_audio(self):
         if self.client is None:
@@ -296,6 +325,27 @@ class RtpApp:
             return
 
         self.client._stop_sending_audio()
+
+    def _send_mic_audio(self):
+        if self.client is None:
+            showerror("ERROR", "No client initialized.")
+            return
+        if self.client.session.state != sess._CONNECTED:
+            showerror("ERROR", "No active connection.")
+            return
+
+        self.client._send_mic_stream()
+
+    def _stop_mic_audio(self):
+        if self.client is None:
+            showerror("ERROR", "No client initialized.")
+            return
+        if self.client.session.state != sess._CONNECTED:
+            showerror("ERROR", "No active connection.")
+            return
+
+        self.client._stop_sending_audio()
+
 
     def _disconnect(self):
         if self.client is None:
