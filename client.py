@@ -1,7 +1,7 @@
 from sip import SessionHandler
 from audio import AudioPlayer, SAMPLE_LENGTH_SEC
 from rtp import RtpPacket
-from rtcp import RtcpSendReport, RtcpRecvReport, PT_SENDER
+from rtcp import RtcpSendReport, RtcpRecvReport, PT_SENDER, PT_RECEIVER
 from threading import Thread
 from math import floor
 
@@ -169,7 +169,7 @@ class Client:
             "sender": { # SR sent to receiver
 
             },
-            "received": {  # RR sent to sender
+            "receiver": {  # RR sent to sender
 
             }
         }
@@ -308,6 +308,18 @@ class Client:
                 if packet_type == PT_SENDER:
                     self.receiver_info['lsr'] = 0 if self.receiver_info['last_sr_time'] is None else (self.receiver_info['last_sr_time'] >> 16) & 0xFFFFFFFF
                     self.receiver_info['last_sr_time'] = int(time.time())
+
+                    self.received_stats["sender"]["ntptime"] = rtcp_message.ntptime
+                    self.received_stats["sender"]["rtptime"] = rtcp_message.rtptime
+                    self.received_stats["sender"]["packet_count"] = rtcp_message.packet_count
+                    self.received_stats["sender"]["octet_count"] = rtcp_message.octet_count
+                elif packet_type == PT_RECEIVER:
+                    self.received_stats["receiver"]["fraction_lost"] = rtcp_message.fraction_lost
+                    self.received_stats["receiver"]["cum_pkts_lost"] = rtcp_message.cum_pkts_lost
+                    self.received_stats["receiver"]["highest_seq"] = rtcp_message.highest_seq
+                    self.received_stats["receiver"]["interarrival_jitter"] = rtcp_message.interarrival_jitter
+                    self.received_stats["receiver"]["lsr"] = rtcp_message.lsr
+                    self.received_stats["receiver"]["dlsr"] = rtcp_message.dlsr
 
                 rtcp_message.decode(data)
 
