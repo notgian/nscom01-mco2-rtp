@@ -167,10 +167,18 @@ class Client:
 
         self.received_stats = {
             "sender": { # SR sent to receiver
-
+                "ntptime": None,
+                "rtptime": None,
+                "packet_count": None,
+                "octet_count": None,
             },
             "receiver": {  # RR sent to sender
-
+                "fraction_lost": None,
+                "cum_pkts_lost": None,
+                "highest_seq": None,
+                "interarrival_jitter": None,
+                "lsr": None,
+                "dlsr": None,
             }
         }
 
@@ -308,7 +316,6 @@ class Client:
                 if packet_type == PT_SENDER:
                     self.receiver_info['lsr'] = 0 if self.receiver_info['last_sr_time'] is None else (self.receiver_info['last_sr_time'] >> 16) & 0xFFFFFFFF
                     self.receiver_info['last_sr_time'] = int(time.time())
-
                     self.received_stats["sender"]["ntptime"] = rtcp_message.ntptime
                     self.received_stats["sender"]["rtptime"] = rtcp_message.rtptime
                     self.received_stats["sender"]["packet_count"] = rtcp_message.packet_count

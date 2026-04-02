@@ -3,6 +3,8 @@ from client import Client
 from tkinter import Tk, mainloop, Button, Label, LabelFrame, font, Entry, filedialog
 from tkinter.messagebox import showerror, showinfo, showwarning
 
+from sip import SessionHandler as sess
+
 
 class RtpApp:
     def __init__(self):
@@ -26,6 +28,8 @@ class RtpApp:
         self._build_send_audio()
 
         self.client = None
+
+        self.update_ui()
 
     def _build_local_setup(self):
         self.local_header = LabelFrame(self.root, text="Local Client Setup", font=self.header_font)
@@ -75,7 +79,7 @@ class RtpApp:
         self.remote_user_label.grid(sticky='w', padx=20, pady=5, column=0, row=2, columnspan=2)
         self.remote_user_entry.grid(sticky='w', padx=20, pady=5, column=2, row=2, columnspan=8)
 
-        self.remote_button = Button(self.remote_header, text="Connect")
+        self.remote_button = Button(self.remote_header, text="Connect", command=self._connect_to)
         self.remote_button.grid(padx=20, pady=5, column=0, row=3, columnspan=10, sticky='we')
 
     def _build_conn_info(self):
@@ -86,24 +90,29 @@ class RtpApp:
         # conn statuses
         self.status_frame = LabelFrame(self.connection_info, text="Session Status", font=self.body_bold)
         self.status_frame.grid(row=0, column=0, columnspan=2, padx=10, pady=10, sticky='we')
+        # my uri
+        self.connection_local_label = Label(self.status_frame, text="Listening on: ", font=self.body_font)
+        self.connection_local_uri = Label(self.status_frame, text="", font=self.body_bold)
+        self.connection_local_label.grid(row=0, column=0, padx=10, pady=5, sticky='w')
+        self.connection_local_uri.grid(row=0, column=1, padx=10, pady=5, sticky='w')
         # connected to
         self.connected_to_label = Label(self.status_frame, text="Connected to: ", font=self.body_font)
-        self.connected_to_uri = Label(self.status_frame, text="username@127.0.0.1:4121", font=self.body_bold)
-        self.connected_to_label.grid(row=0, column=0, padx=10, pady=5, sticky='w')
-        self.connected_to_uri.grid(row=0, column=1, padx=10, pady=5, sticky='w')
+        self.connected_to_uri = Label(self.status_frame, text="", font=self.body_bold)
+        self.connected_to_label.grid(row=1, column=0, padx=10, pady=5, sticky='w')
+        self.connected_to_uri.grid(row=1, column=1, padx=10, pady=5, sticky='w')
         # play state
         self.playing_label = Label(self.status_frame, text="Playing audio:", font=self.body_font)
         self.playing_value = Label(self.status_frame, text="", font=self.body_bold)
-        self.playing_label.grid(row=1, column=0, padx=10, pady=5, sticky='w')
-        self.playing_value.grid(row=1, column=1, padx=10, pady=5, sticky='w')
+        self.playing_label.grid(row=2, column=0, padx=10, pady=5, sticky='w')
+        self.playing_value.grid(row=2, column=1, padx=10, pady=5, sticky='w')
         # send state
         self.sending_label = Label(self.status_frame, text="Sending audio:", font=self.body_font)
         self.sending_value = Label(self.status_frame, text="", font=self.body_bold)
-        self.sending_label.grid(row=2, column=0, padx=10, pady=5, sticky='w')
-        self.sending_value.grid(row=2, column=1, padx=10, pady=5, sticky='w')
+        self.sending_label.grid(row=3, column=0, padx=10, pady=5, sticky='w')
+        self.sending_value.grid(row=3, column=1, padx=10, pady=5, sticky='w')
 
         self.disconnect_button = Button(self.status_frame, text="Disconnect", font=self.body_bold)
-        self.disconnect_button.grid(row=3, column=0, columnspan=2, padx=10, pady=5, sticky='we')
+        self.disconnect_button.grid(row=4, column=0, columnspan=2, padx=10, pady=5, sticky='we')
 
         self.connection_info.columnconfigure(0, weight=1)
         self.connection_info.columnconfigure(1, weight=1)
@@ -112,18 +121,24 @@ class RtpApp:
         self.sr_frame.grid(row=1, column=0, padx=10, pady=10, sticky="nsew")
         self.sr_frame.columnconfigure(1, weight=1)
         sr_fields = ["NTP Timestamp:", "RTP Timestamp:", "Packet Count:", "Octet Count:"]
+        self.sr_labels = {}
         for i, text in enumerate(sr_fields):
             Label(self.sr_frame, text=text, font=self.body_font).grid(row=i, column=0, sticky="w", padx=5)
-            Label(self.sr_frame, text="0", font=self.body_font, anchor="w").grid(row=i, column=1, sticky="we", padx=5)
+            sr_val = Label(self.sr_frame, text="0", font=self.body_font, anchor="w")
+            sr_val.grid(row=i, column=1, sticky="we", padx=5)
+            self.sr_labels[text.lower().replace(':','').replace(' ', '_')] = sr_val
 
         # receiver reports
         self.rr_frame = LabelFrame(self.connection_info, text="Last Receiver Report Received", font=self.body_bold)
         self.rr_frame.grid(row=1, column=1, padx=10, pady=10, sticky="nsew")
         self.rr_frame.columnconfigure(1, weight=1)
         rr_fields = ["Fraction Lost:", "Total Lost:", "Highest Seq:", "Interarrival Jitter:", "LSR:", "DLSR:"]
+        self.rr_labels = {}
         for i, text in enumerate(rr_fields):
             Label(self.rr_frame, text=text, font=self.body_font).grid(row=i, column=0, sticky="w", padx=5)
-            Label(self.rr_frame, text="0", font=self.body_font, anchor="w").grid(row=i, column=1, sticky="we", padx=5)
+            rr_val = Label(self.rr_frame, text="0", font=self.body_font, anchor="w")
+            rr_val.grid(row=i, column=1, sticky="we", padx=5)
+            self.rr_labels[text.lower().replace(':','').replace(' ', '_')] = rr_val
 
     def _build_send_audio(self):
         # top level frame
@@ -200,12 +215,121 @@ class RtpApp:
                                 username=local_user)
 
             new_client.session.open()
+
+            self.client = new_client
         except Exception as e:
             showerror("Error", f"Client could not be created! {e}")
             return
 
         showinfo("INFO", f"Client initialized successfully! {local_user}@{local_ip}:{local_port}")
 
+    def _connect_to(self):
+        if self.client is None:
+            showwarning("WARNING", "Local client has not been initialized yet!")
+            return
+
+        if self.client.session.state == sess._CONNECTED:
+            showwarning("WARNING", "Already connected to another client!")
+            return
+
+        try:
+            remote_ip = self.remote_ip_entry.get().strip()
+            remote_port = self.remote_port_entry.get().strip()
+            remote_user = self.remote_user_entry.get().strip()
+
+            # Validate IP Address
+            try:
+                socket.inet_aton(remote_ip)
+            except socket.error:
+                showerror("Input Error", f"'{remote_ip}' is not a valid IPv4 address.")
+                return
+
+            # Validate port
+            if not remote_port.isdigit():
+                showerror("Input Error", "Port must be a number.")
+                return
+            remote_port = int(remote_port)
+            if not (1024 <= remote_port <= 65535):
+                showerror("Input Error", "Port must be between 1024 and 65535.")
+                return
+
+            if not remote_user:
+                showwarning("Input Warning", "Please enter a username.")
+                return
+
+            self.client.session.connect_to(remote_ip, remote_port, remote_user)
+
+
+        except Exception as e:
+            showerror("Error", f"Client could not be created! {e}")
+            return
+
+        showinfo("INFO", f"Connected to client successfully! {remote_user}@{remote_ip}:{remote_port}")
+
+
+    def update_ui(self):
+        # update text for listening on
+        if self.client and self.client.session.state != sess._CLOSED:
+            local_ip = self.client.session.local_ip
+            local_port = self.client.session.local_port
+            local_user = self.client.session.local_username
+            self.connection_local_uri.config(text=f'{local_user}@{local_ip}:{local_port}')
+
+        # TODO: everything below is untested
+        # update text for connected to
+        if self.client and self.client.session.state == sess._CONNECTED:
+            remote_ip = self.client.session.remote_ip
+            remote_port = self.client.session.remote_port
+            remote_user = self.client.session.remote_username
+            self.connected_to_uri.config(text=f'{remote_user}@{remote_ip}:{remote_port}')
+        
+        # update text for playing audio
+        if self.client and self.client.player:
+            self.playing_value.config(text=str(self.client.player.is_playing))
+        else:
+            self.playing_value.config(text="False")
+
+        # update text for sending audio
+        if self.client:
+            self.sending_value.config(text=str(self.client.sending_audio))
+        else:
+            self.sending_value.config(text="False")
+
+        # update text for sender report block info
+        if self.client:
+            stats = self.client.received_stats["sender"]
+            self.sr_labels['ntp_timestamp'] .config(text=(stats['ntptime'] or 'O'))
+            self.sr_labels['rtp_timestamp'] .config(text=(stats['rtptime'] or '0'))
+            self.sr_labels['packet_count']  .config(text=(stats['packet_count'] or '0'))
+            self.sr_labels['octet_count']   .config(text=(stats['octet_count'] or '0'))
+        else:
+            self.sr_labels['ntp_timestamp'].config(text='0')
+            self.sr_labels['rtp_timestamp'].config(text='0')
+            self.sr_labels['packet_count'].config(text='0')
+            self.sr_labels['octet_count'].config(text='0')
+        
+        # update text for receiver report block info
+        if self.client:
+            stats = self.client.received_stats["receiver"]
+            self.rr_labels['fraction_lost']         .config(text=(stats['fraction_lost'] or '0'))
+            self.rr_labels['total_lost']            .config(text=(stats['cum_pkts_lost'] or '0'))
+            self.rr_labels['highest_seq']           .config(text=(stats['highest_seq'] or '0')) 
+            self.rr_labels['interarrival_jitter']   .config(text=(stats['interarrival_jitter'] or '0'))
+            self.rr_labels['lsr']                   .config(text=(stats['lsr'] or '0'))
+            self.rr_labels['dlsr']                  .config(text=(stats['dlsr'] or '0'))
+        else:
+            self.rr_labels['fraction_lost'].config(text='0')
+            self.rr_labels['total_lost'].config(text='0')
+            self.rr_labels['highest_seq'].config(text='0') 
+            self.rr_labels['interarrival_jitter'].config(text='0')
+            self.rr_labels['lsr'].config(text='0')
+            self.rr_labels['dlsr'].config(text='0')
+
+        self.root.after(100, self.update_ui)
+
 if __name__ == "__main__":
+    other = Client('127.0.0.1', 5000, 'Annonymous')
+    other.session.open()
+
     RtpApp()
     mainloop()
