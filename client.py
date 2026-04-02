@@ -313,6 +313,8 @@ class Client:
                 rtcp_message = RtcpSendReport() if packet_type == PT_SENDER else \
                                 RtcpRecvReport()
 
+                rtcp_message.decode(data)
+
                 if packet_type == PT_SENDER:
                     self.receiver_info['lsr'] = 0 if self.receiver_info['last_sr_time'] is None else (self.receiver_info['last_sr_time'] >> 16) & 0xFFFFFFFF
                     self.receiver_info['last_sr_time'] = int(time.time())
@@ -327,8 +329,6 @@ class Client:
                     self.received_stats["receiver"]["interarrival_jitter"] = rtcp_message.interarrival_jitter
                     self.received_stats["receiver"]["lsr"] = rtcp_message.lsr
                     self.received_stats["receiver"]["dlsr"] = rtcp_message.dlsr
-
-                rtcp_message.decode(data)
 
             except socket.timeout:
                 pass

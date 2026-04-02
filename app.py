@@ -1,7 +1,9 @@
 import socket
+import os
 from client import Client
 from tkinter import Tk, mainloop, Button, Label, LabelFrame, font, Entry, filedialog
 from tkinter.messagebox import showerror, showinfo, showwarning
+from threading import Thread
 
 from sip import SessionHandler as sess
 
@@ -168,14 +170,16 @@ class RtpApp:
             self.file_frame, 
             text="Send Audio", 
             font=self.body_bold, 
-            bg="#e1e1e1"
+            bg="#e1e1e1",
+            command=self._send_audio
         )
 
         self.stop_button = Button(
             self.file_frame, 
             text="Stop", 
             font=self.body_bold, 
-            bg="#e1e1e1"
+            bg="#e1e1e1",
+            command=self._stop_send_audio
         )
 
         self.send_button.grid(row=1, column=0, columnspan=2, padx=10, pady=10, sticky='we')
@@ -261,10 +265,37 @@ class RtpApp:
 
 
         except Exception as e:
-            showerror("Error", f"Client could not be created! {e}")
+            showerror("ERROR", f"Client could not be created! {e}")
             return
 
         showinfo("INFO", f"Connected to client successfully! {remote_user}@{remote_ip}:{remote_port}")
+
+    def _send_audio(self):
+        filepath = self.file_path_entry.get().strip()
+        if self.client is None:
+            showerror("ERROR", "No client initialized.")
+            return
+        if self.client.session.state != sess._CONNECTED:
+            showerror("ERROR", "No active connection.")
+            return
+        if filepath == '':
+            showerror("ERROR", "No file selected.")
+            return
+        if not os.path.exists(filepath):
+            showerror("ERROR", "File does not exist!")
+            return
+
+        Thread(target=self.client._send_audio_stream, args=[filepath], daemon=True).start()
+
+    def _stop_send_audio(self):
+        if self.client is None:
+            showerror("ERROR", "No client initialized.")
+            return
+        if self.client.session.state != sess._CONNECTED:
+            showerror("ERROR", "No active connection.")
+            return
+
+        self.client._stop_sending_audio()
 
 
     def update_ui(self):
@@ -298,7 +329,7 @@ class RtpApp:
         # update text for sender report block info
         if self.client:
             stats = self.client.received_stats["sender"]
-            self.sr_labels['ntp_timestamp'] .config(text=(stats['ntptime'] or 'O'))
+            self.sr_labels['ntp_timestamp'] .config(text=(stats['ntptime'] or '0'))
             self.sr_labels['rtp_timestamp'] .config(text=(stats['rtptime'] or '0'))
             self.sr_labels['packet_count']  .config(text=(stats['packet_count'] or '0'))
             self.sr_labels['octet_count']   .config(text=(stats['octet_count'] or '0'))
