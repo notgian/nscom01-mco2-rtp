@@ -440,7 +440,7 @@ class SessionHandler:
                     traceback.print_exc()
                     break
             self.log('Listening has stopped!')
-        Thread(name=self.local_username + ' Thread', target=listen, daemon=False).start()
+        Thread(name=self.local_username + ' Thread', target=listen, daemon=True).start()
 
     def close(self):
         """ Closes the SIP socket. Note that this is NOT a graceful disconnect and does not care whether there is an ongoing connection. """
