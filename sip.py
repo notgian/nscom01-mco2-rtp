@@ -410,13 +410,22 @@ class SessionHandler:
 
         # wait for a bit then teardown the connection
         def wait_and_teardown():
-            if self.state != self._CONNECTED: return
+            if self.state != self._CONNECTED: 
+                return
+            saved_cid = self.call_id  # use to detect if in a new call
             time.sleep(self.sock_timeout)
-            self.state = self._IDLE
-            self.reset()
-            if self.on_disconnect: self.on_disconnect()
+            if self.state != self._CONNECTED or saved_cid != self.call_id: 
+                return
+            self._do_disconnect()
 
         Thread(target=wait_and_teardown, daemon=True).start()
+
+    def _do_disconnect(self):
+        if self.state != self._CONNECTED: 
+            return
+        self.state = self._IDLE
+        self.reset()
+        if self.on_disconnect: self.on_disconnect()
 
     def open(self):
         """ Opens an SIP socket if not open yet, and starts listening """
@@ -469,7 +478,6 @@ class SessionHandler:
         self.remote_rtp_port = None
         self.rtp_codecs = None
 
-        # rtp things
 
     def log(self, message):
         """ A convenience function for printing/logging for this class """
@@ -654,9 +662,7 @@ class SessionHandler:
         
         if self.state == self._CONNECTED:
             self.log(f"Disconnecting from <{self.remote_username}@{self.remote_ip}:{self.remote_port}>")
-            self.state = self._IDLE
-            self.reset()
-            if self.on_disconnect: self.on_disconnect()
+            self._do_disconnect()
 
     def _handle_res_ok(self, sip_res, ret_addr): 
         if not self.last_msg:
@@ -708,9 +714,7 @@ class SessionHandler:
         # TODO: THIS 
         if self.last_msg.method == SipPacket.BYE and self.state == self._CONNECTED:
             self.log(f"<{self.remote_username}@{self.remote_ip}:{self.remote_port}> is Disconnecting...")
-            self.state = self._IDLE
-            self.reset()
-            if self.on_disconnect: self.on_disconnect()
+            self._do_disconnect()
 
     def _handle_res_busy(self, sip_res, ret_addr): 
         self.log("Dead code kekw")

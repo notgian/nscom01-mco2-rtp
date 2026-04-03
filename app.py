@@ -348,6 +348,8 @@ class RtpApp:
 
 
     def _disconnect(self):
+        if self.client.sending_audio:
+            self._stop_send_audio()
         if self.client is None:
             showerror("ERROR", "No client initialized.")
             return
