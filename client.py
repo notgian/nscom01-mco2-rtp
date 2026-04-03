@@ -124,6 +124,7 @@ class Client:
                 self.rtcp_sock = None
         if self.player:
             self.player.stop()
+        self._stop_sending_audio()
 
         self._reset_rtp_info()
 

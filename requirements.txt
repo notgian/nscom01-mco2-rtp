@@ -1,0 +1,5 @@
+cffi==2.0.0
+numpy==2.4.4
+PyAudio==0.2.14
+pycparser==3.0
+soundfile==0.13.1

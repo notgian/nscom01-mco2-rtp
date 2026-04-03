@@ -1,0 +1,22 @@
+[23:55:40] [DEBUG] [<B@127.0.0.1:5000> IN MainThread] Created Session Handler!
+[23:55:40] [DEBUG] [<B@127.0.0.1>] Client Initialized
+[23:55:40] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Started listening on 127.0.0.1:5000
+[23:55:42] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling INVITE message
+[23:55:42] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Received invite with incorrect ip, port, or username. Discarding.
+[23:55:46] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling INVITE message
+[23:55:46] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling ACK message
+[23:55:46] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Successfully connected to <A@127.0.0.1:4000>
+[23:55:46] [DEBUG] [<B@127.0.0.1>] 127.0.0.1:5002
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Creating RTP socket...
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Creating RTCP socket...
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Initializing audio player...
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Listening on RTP socket @ 127.0.0.1:5002
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Listening on RTCP socket @ 127.0.0.1:5004
+[23:55:46] [DEBUG] [<B@127.0.0.1>] Starting RTCP message scheduler
+[23:55:49] [DEBUG] [<B@127.0.0.1:5000> IN MainThread] Disconnecting from <A@127.0.0.1:4000)>
+[23:55:49] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling response message 200 OK
+[23:55:49] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] <A@127.0.0.1:4000> is Disconnecting...
+[23:55:49] [DEBUG] [<B@127.0.0.1>] RTP Socket has been closed.
+[23:55:49] [DEBUG] [<B@127.0.0.1>] RTP listener has stopped.
+[23:55:49] [DEBUG] [<B@127.0.0.1>] RTCP Socket has been closed.
+[23:55:49] [DEBUG] [<B@127.0.0.1>] RTCP listener has stopped.

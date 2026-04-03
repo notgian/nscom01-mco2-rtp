@@ -1,0 +1,23 @@
+[23:56:39] [DEBUG] [<B@127.0.0.1:5000> IN MainThread] Created Session Handler!
+[23:56:39] [DEBUG] [<B@127.0.0.1>] Client Initialized
+[23:56:39] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Started listening on 127.0.0.1:5000
+[23:56:44] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling INVITE message
+[23:56:44] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling ACK message
+[23:56:44] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Successfully connected to <A@127.0.0.1:4000>
+[23:56:44] [DEBUG] [<B@127.0.0.1>] 127.0.0.1:5002
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Creating RTP socket...
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Creating RTCP socket...
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Initializing audio player...
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Listening on RTP socket @ 127.0.0.1:5002
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Listening on RTCP socket @ 127.0.0.1:5004
+[23:56:44] [DEBUG] [<B@127.0.0.1>] Starting RTCP message scheduler
+[23:56:54] [DEBUG] [<B@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:4004
+[23:56:59] [DEBUG] [<B@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:4004
+[23:57:04] [DEBUG] [<B@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:4004
+[23:57:09] [DEBUG] [<B@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:4004
+[23:57:14] [DEBUG] [<B@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:4004
+[23:57:15] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Handling BYE message
+[23:57:15] [DEBUG] [<B@127.0.0.1:5000> IN B Thread] Disconnecting from <A@127.0.0.1:4000>
+[23:57:15] [DEBUG] [<B@127.0.0.1>] RTCP Socket has been closed.
+[23:57:15] [DEBUG] [<B@127.0.0.1>] RTCP listener has stopped.
+[23:57:16] [DEBUG] [<B@127.0.0.1>] RTP listener has stopped.

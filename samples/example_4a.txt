@@ -1,0 +1,33 @@
+[00:00:41] [DEBUG] [<A@127.0.0.1:4000> IN MainThread] Created Session Handler!
+[00:00:41] [DEBUG] [<A@127.0.0.1>] Client Initialized
+[00:00:41] [DEBUG] [<A@127.0.0.1:4000> IN A Thread] Started listening on 127.0.0.1:4000
+[00:00:53] [DEBUG] [<A@127.0.0.1:4000> IN MainThread] Attempting to connect to <B@127.0.0.1:5000>
+[00:00:53] [DEBUG] [<A@127.0.0.1:4000> IN A Thread] Handling response message 200 OK
+[00:00:53] [DEBUG] [<A@127.0.0.1:4000> IN A Thread] Successfully connected to <B@127.0.0.1:5000>
+[00:00:53] [DEBUG] [<A@127.0.0.1>] 127.0.0.1:4002
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Creating RTP socket...
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Creating RTCP socket...
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Initializing audio player...
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Listening on RTP socket @ 127.0.0.1:4002
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Listening on RTCP socket @ 127.0.0.1:4004
+[00:00:53] [DEBUG] [<A@127.0.0.1>] Starting RTCP message scheduler
+[00:00:58] [DEBUG] [<A@127.0.0.1>] Streaming <<<REDACTED>>>/tox_g711.wav (8000Hz) to 127.0.0.1:5002...
+[00:00:58] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:03] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:03] [DEBUG] [<A@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:5004
+[00:01:08] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:08] [DEBUG] [<A@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:5004
+[00:01:13] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:13] [DEBUG] [<A@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:5004
+[00:01:18] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:18] [DEBUG] [<A@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:5004
+[00:01:23] [DEBUG] [<A@127.0.0.1>] Sending a Sender Report to 127.0.0.1:5004
+[00:01:23] [DEBUG] [<A@127.0.0.1>] Sending a Receiver Report to 127.0.0.1:5004
+[00:01:24] [DEBUG] [<A@127.0.0.1:4000> IN MainThread] Disconnecting from <B@127.0.0.1:5000)>
+[00:01:24] [DEBUG] [<A@127.0.0.1:4000> IN A Thread] Handling response message 200 OK
+[00:01:24] [DEBUG] [<A@127.0.0.1:4000> IN A Thread] <B@127.0.0.1:5000> is Disconnecting...
+[00:01:24] [DEBUG] [<A@127.0.0.1>] Cannot stop audio sending. Player is not sending any audio.
+[00:01:24] [DEBUG] [<A@127.0.0.1>] Audio streaming has ended.
+[00:01:24] [DEBUG] [<A@127.0.0.1>] RTCP Socket has been closed.
+[00:01:24] [DEBUG] [<A@127.0.0.1>] RTCP listener has stopped.
+[00:01:25] [DEBUG] [<A@127.0.0.1>] RTP listener has stopped.
