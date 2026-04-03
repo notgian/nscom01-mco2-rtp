@@ -531,13 +531,13 @@ class SessionHandler:
             # if not connected, we don't care abt the seq, the receiver, 
             # will adjust to the sender's seq and treat it as a new call
             if int(sip_res.cseq) != self.curr_cseq:
-                self.log("Received out-of-order cseq. Discarding")
+                self.log("Received out-of-order cseq. Discarding.")
                 return
             # ONLY for receiving a response. Checks if responding to the right method.
             # we don't care if we receive a message w/ a diff method if it's a request
             # bc it may mean it's a new type of request
             if self.last_msg and sip_res.response and self.last_msg.method != sip_res.method:
-                self.log("Received response to a different method. Discarding")
+                self.log("Received response to a different method. Discarding.")
                 self.log(f"{self.last_msg.method} {sip_res.method}")
                 return
         
@@ -559,7 +559,7 @@ class SessionHandler:
                 self.log('Handling BYE message')
                 self._handle_bye(sip_res, ret_addr)
             else:
-                self.log("Received message with unsupported method. Discarding")
+                self.log("Received message with unsupported method. Discarding.")
                 return
         
         # receipt of a response means there MUST be a last message.
@@ -574,12 +574,15 @@ class SessionHandler:
             elif sip_res.response == SipPacket.ERR500:
                 self._handle_res_err(sip_res, ret_addr)
             else:
-                self.log("Received message with unsupported response type. Discarding")
+                self.log("Received message with unsupported response type. Discarding.")
                 return
 
         # take appropriate action
 
     def _handle_invite(self, sip_res, ret_addr):
+        if (self.local_ip != sip_res.dest_ip or self.local_port != int(sip_res.dest_port) or self.local_username != sip_res.dest_username):
+            self.log("Received invite with incorrect ip, port, or username. Discarding.")
+            return
         # construct an SDP packet
         rtp_port = self.find_port_pair(5000, 6000)
         sdp_pkt = SdpPacket()
@@ -666,7 +669,7 @@ class SessionHandler:
 
     def _handle_res_ok(self, sip_res, ret_addr): 
         if not self.last_msg:
-            self.log("No last message that this is responding to. Discarding")
+            self.log("No last message that this is responding to. Discarding.")
             return
 
         # if received from an INVITE

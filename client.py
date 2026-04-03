@@ -122,6 +122,8 @@ class Client:
             except socket.error as e:
                 self.log(f"Could not gracefully close RTCP socket: {e}")
                 self.rtcp_sock = None
+        if self.player:
+            self.player.stop()
 
         self._reset_rtp_info()
 

@@ -297,8 +297,6 @@ class RtpApp:
             showerror("ERROR", f"Client could not be created! {e}")
             return
 
-        showinfo("INFO", f"Connected to client successfully! {remote_user}@{remote_ip}:{remote_port}")
-
     def _send_audio(self):
         filepath = self.file_path_entry.get().strip()
         if self.client is None:
@@ -424,8 +422,5 @@ class RtpApp:
         self.root.after(100, self.update_ui)
 
 if __name__ == "__main__":
-    other = Client('127.0.0.1', 5000, 'Annonymous')
-    other.session.open()
-
     RtpApp()
     mainloop()
