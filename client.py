@@ -95,6 +95,7 @@ class Client:
 
 
         self.log("Initializing audio player...")
+        self.player = AudioPlayer(sample_rate=8000)
         self.player.start()
 
         self.log(f"Listening on RTP socket @ {local_rtp_ip}:{local_rtp_port}")
@@ -455,14 +456,14 @@ class Client:
 
     def _stop_sending_audio(self):
         if not self.sending_audio:
-            self.logger("Cannot stop audio sending. Player is not sending any audio.")
+            self.log("Cannot stop audio sending. Player is not sending any audio.")
             return
         self.sending_audio = False
         self.recorder.is_recording = False
 
     def _stop_audio_stream(self):
         if not self.player.is_playing:
-            self.logger("Cannot stop audio stream. Player is not playing any audio.")
+            self.log("Cannot stop audio stream. Player is not playing any audio.")
             return
         self.sending_audio = False
         self.player.stop()

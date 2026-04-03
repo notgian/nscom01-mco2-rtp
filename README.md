@@ -1,13 +1,5 @@
-## SIP Connection Logic
 
-Bob                     Alice
-Invite -->                        > Includes the info of Bob's rtp streams
-                                    Bob records his rtp stream info
-                                    Alice records Bob's rtp stream info
-                   <-- 200 OK     > Includes the info of Alices's rtp streams
-                                    Bob records Alice's rtp stream info 
-                                    Alice records her rtp stream info
-ACK    -->                        > Still includes the standard SIP headers
-                                    Connection is established
-                                    Bob records Alice's port, ip, username
-                                    Alice records Bob's port, ip, username
+
+# Known Issues
+- When disconnecting, reconnecting too quickly, the app enters a limbo state of being connected and disconnected.
+- Reconnecting causes any audio streaming capabilities to just fail, particularly with the audio streams.
